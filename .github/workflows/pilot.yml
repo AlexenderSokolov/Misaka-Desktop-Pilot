@@ -281,6 +281,22 @@ jobs:
           pnpm exec playwright install chromium
           if ($LASTEXITCODE) { throw "Browser setup failed" }
           pnpm exec playwright test e2e/live.spec.ts --trace off --reporter=list
+      - name: Use the runner's installed Chromium sandbox for development Electron
+        if: matrix.runner == 'ubuntu-24.04'
+        working-directory: gui/apps/desktop
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Electron from npm is unpacked as an ordinary user. Use an already
+          # installed, system-owned helper. Never alter system permissions or
+          # disable Chromium sandboxing. This test job does not package files.
+          helper=/opt/google/chrome/chrome-sandbox
+          test -x "$helper" && test -u "$helper" || exit 1
+          test "$(stat -c %u "$helper")" = 0
+          test "$(stat -c %a "$helper")" = 4755
+          cd node_modules/electron/dist
+          mv chrome-sandbox chrome-sandbox.npm
+          ln -s "$helper" chrome-sandbox
       - name: Check desktop lifecycle and protocol
         working-directory: gui/apps/desktop
         env:
