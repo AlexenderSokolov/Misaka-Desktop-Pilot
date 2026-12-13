@@ -239,6 +239,21 @@ def _slim_prefix(prefix: Path) -> None:
             path.unlink()
 
 
+def _remove_linker_scripts(prefix: Path) -> None:
+    """Remove GNU ld text inputs from a runtime-only tree before validating ELF files."""
+    import re
+
+    for path in (prefix / "lib").glob("*.so"):
+        if not path.is_file() or path.is_symlink() or path.stat().st_size > 8192:
+            continue
+        data = path.read_bytes()
+        if not data.isascii() or b"\0" in data:
+            continue
+        script = re.sub(rb"/\*.*?\*/", b"", data, flags=re.S).strip()
+        if re.fullmatch(rb"(?:OUTPUT_FORMAT\s*\([^)]*\)\s*)?(?:INPUT|GROUP)\s*\([\s\w.()+,=/:\-]+\)\s*;?", script):
+            path.unlink()
+
+
 def _conda_version(prefix: Path, name: str) -> str:
     meta = prefix / "conda-meta"
     for path in meta.glob("*.json"):
@@ -918,7 +933,7 @@ def materialize_desktop_links(stage: Path) -> None:
         try:
             resolved = path.resolve(strict=True)
         except (OSError, RuntimeError) as exc:
-            raise ValueError("Broken link in desktop runtime.") from exc
+            raise ValueError(f"Broken link in desktop runtime: {path.relative_to(stage)}") from exc
         if not resolved.is_relative_to(root) or path.is_relative_to(resolved):
             raise ValueError("Desktop link leaves or recurses into the runtime.")
         links.append((path, resolved))
@@ -955,6 +970,8 @@ def _prepare_desktop_runtime(stage: Path, target: Target) -> None:
     if target.name == "windows-x86_64":
         return
     materialize_desktop_links(stage)
+    if target.name == "linux-x86_64":
+        _remove_linker_scripts(stage / "opt/conda")
     if target.name == "darwin-arm64":
         # Conda prefix rewriting invalidates prior signatures. Ad-hoc signatures
         # are local execution metadata only, never a Developer ID or notarization.
@@ -1014,6 +1031,10 @@ def _stage_runtime(target: Target, stage: Path, version: str, *, desktop: bool) 
     packages = ["git"] if target.poppler == "msys2" else ["git", "poppler"]
     _conda_create(_micromamba(target, cache), prefix, packages, cache, desktop=desktop)
     _break_hardlinks(prefix)
+    if desktop and target.name != "windows-x86_64":
+        # Resolve aliases while their original targets (including development
+        # files pruned below) still exist. Reject escapes and cycles as usual.
+        materialize_desktop_links(prefix)
     _slim_prefix(prefix)
     prefixes = [prefix]
     poppler_version = ""

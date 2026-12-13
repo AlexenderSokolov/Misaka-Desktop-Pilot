@@ -177,6 +177,21 @@ def test_native_runtime_layout_checks_interpreter_tools_and_dynamic_libraries(
         desktop.verify_native_runtime(tmp_path, target)
 
 
+def test_linker_scripts_are_not_runtime_libraries(tmp_path):
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    linker = lib / "libgcc_s_asneeded.so"
+    linker.write_text("/* GNU ld script */\nGROUP ( AS_NEEDED ( libgcc_s.so.1 ) -lgcc )\n")
+    keep = {"libok.so": b"\x7fELF", "libbad.so": b"not an ELF file",
+            "libbad2.so": b"GROUP ( \x00 )", "libbad.so.1": b"INPUT ( -lgcc )"}
+    for name, data in keep.items():
+        (lib / name).write_bytes(data)
+    release._remove_linker_scripts(tmp_path)
+    assert not linker.exists()
+    for name, data in keep.items():
+        assert (lib / name).read_bytes() == data
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX conda staging")
 def test_desktop_staging_flattens_only_private_runtime_links(tmp_path):
     stage = tmp_path / "stage"

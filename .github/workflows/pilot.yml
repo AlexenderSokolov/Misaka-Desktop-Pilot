@@ -2,6 +2,12 @@ name: Desktop verification
 on:
   workflow_dispatch:
     inputs:
+      task:
+        description: Verification scope
+        type: choice
+        options: [all, native, tests]
+        default: all
+        required: true
       host:
         description: Native operating systems
         type: choice
@@ -11,11 +17,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: pilot-${{ inputs.host }}
+  group: pilot-${{ inputs.host }}-${{ inputs.task }}
   cancel-in-progress: false
 jobs:
   native:
-    if: github.event.repository.private == false && github.repository == 'AlexenderSokolov/Misaka-Desktop-Pilot'
+    if: inputs.task != 'tests' && github.event.repository.private == false && github.repository == 'AlexenderSokolov/Misaka-Desktop-Pilot'
     strategy:
       fail-fast: false
       matrix:
@@ -163,7 +169,7 @@ jobs:
             candidate/Desktop-SHA256SUMS*
 
   tests:
-    if: github.event.repository.private == false && github.repository == 'AlexenderSokolov/Misaka-Desktop-Pilot'
+    if: inputs.task != 'native' && github.event.repository.private == false && github.repository == 'AlexenderSokolov/Misaka-Desktop-Pilot'
     strategy:
       fail-fast: false
       matrix:
