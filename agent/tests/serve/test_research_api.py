@@ -172,6 +172,10 @@ def _reply(req):
 
 @pytest.fixture
 def model(monkeypatch, tmp_path):
+    # These integrations model a standard desktop user in a temporary home.
+    # test_setup covers the separate refusal path on an elevated Windows host.
+    from misaka.core.network import roster
+    monkeypatch.setattr(roster, "_windows_elevated", lambda: False)
     for key in os.environ:
         if key.lower().endswith("_proxy"):
             monkeypatch.delenv(key, raising=False)

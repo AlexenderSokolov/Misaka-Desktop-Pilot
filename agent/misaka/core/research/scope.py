@@ -73,14 +73,17 @@ class StudyCall:
         self.phase = observation_metadata().get("phase")
         self.node = observation_metadata().get("node_id")
 
-    def _protect_closeout(self, con):
+    def _protect_closeout(self, con, cap):
         """A card or summary cannot consume the final root writing request."""
         from misaka.core.research import runs
         root = runs.root(con, self.run_id)
         if not root:
             return False
-        if not self.auxiliary and self.node == root["id"] and self.phase in {"synthesis", "revision"}:
-            return False
+        if not self.auxiliary and self.node == root["id"]:
+            # With a single authorized turn, the plan itself is the deliverable.
+            # A helper or subordinate may never consume this reservation.
+            if self.phase in {"synthesis", "revision"} or (cap == 1 and self.phase == "plan"):
+                return False
         return not con.execute(
             "SELECT 1 FROM research_artifacts WHERE run_id=? AND branch_id=? AND kind='synthesis' LIMIT 1",
             (self.run_id, root["id"])).fetchone()
@@ -112,7 +115,7 @@ class StudyCall:
                 "FROM desktop_research_calls WHERE run_id=?", (self.run_id,)).fetchone()
             # A cancelled, provably unsent reservation can leave a gap in the numbers.
             protected = (consumed == cap - 1 and row["phase"] == "active" and "mode" in json.loads(limits)
-                         and self._protect_closeout(con))
+                         and self._protect_closeout(con, cap))
             if consumed < cap and not protected:
                 pid = os.getpid()
                 con.execute("INSERT INTO desktop_research_calls VALUES (?,?,?,?,?,?, 'inFlight')",

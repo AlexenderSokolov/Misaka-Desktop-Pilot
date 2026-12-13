@@ -218,6 +218,22 @@ def test_call_withdrawn_between_lease_and_actual_dispatch(study):
     assert not request.started
 
 
+async def test_single_turn_is_only_available_to_the_root_plan(study):
+    con, rid = study
+    runs.set_state(con, rid, phase="active")
+    con.execute("UPDATE desktop_studies SET call_cap=1 WHERE run_id=?", (rid,))
+    root = runs.root(con, rid)["id"]
+    for phase, node, purpose in [("research", root, "main"), ("plan", "other", "main"),
+                                 ("plan", root, "lcm_summary")]:
+        with observation_context(phase=phase, node_id=node, purpose=purpose):
+            assert (await attempt(lambda _: finished())).stopReason == "error"
+    assert store.call_status(con, rid, 1)["remaining"] == 1
+    with observation_context(phase="plan", node_id=root):
+        assert (await attempt(lambda _: finished())).stopReason == "stop"
+        assert (await attempt(lambda _: finished())).stopReason == "error"
+    assert store.call_status(con, rid, 1)["confirmed"] == 1
+
+
 async def test_active_managed_study_preserves_last_call_for_initial_root_synthesis(study):
     con, rid = study
     runs.set_state(con, rid, phase="active")

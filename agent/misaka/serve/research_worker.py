@@ -26,18 +26,32 @@ async def drive(con, run, *, resume, text, request_id=None):
 
 
 async def watch_parent(con, rid, pid, identity):
-    """A verified parent exit requests native settlement. Never stop another driver's run."""
+    """Settle owned work if the parent exits or the saved plan cannot be approved."""
     while True:
         observed = await asyncio.to_thread(processes.observe_liveness, pid, identity)
-        if observed.exit_kind in {"gone", "reused"}:
+        parent_gone = observed.exit_kind in {"gone", "reused"}
+        if parent_gone or _plan_spent_cap(con, rid):
             with tasks.write_txn(con):
                 current = runs.get(con, rid)
                 if current and runs._local_driver_pid(current["driver_lock"]) == os.getpid():
-                    runs.request_stop(con, rid)
-                    return
+                    if parent_gone or _plan_spent_cap(con, rid):
+                        runs.request_stop(con, rid)
+                        return
                 if not current or current["status"] == "done":
                     return
         await asyncio.sleep(1)
+
+
+def _plan_spent_cap(con, rid):
+    """Only stop at a persisted root plan, never while a final response is in flight."""
+    root = runs.root(con, rid)
+    if not root or root["status"] != "awaiting_approval":
+        return False
+    return bool(con.execute(
+        "SELECT 1 FROM desktop_studies s JOIN desktop_research_calls c ON s.run_id=c.run_id "
+        "WHERE s.run_id=? AND s.call_cap IS NOT NULL GROUP BY s.call_cap "
+        "HAVING count(*) >= s.call_cap AND sum(c.status='inFlight')=0", (rid,)
+    ).fetchone())
 
 
 async def supervise(con, run, spec):

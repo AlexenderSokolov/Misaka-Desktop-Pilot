@@ -77,7 +77,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y xvfb xauth weston libfuse2t64 libgtk-3-0t64 libnss3 libasound2t64 fonts-noto-cjk
-      - name: Verify source contracts and native service
+      - name: Prepare the pinned Agent and service dependencies
         working-directory: agent
         env:
           MISAKA_HOME: ${{ runner.temp }}/misaka-test
@@ -87,7 +87,6 @@ jobs:
           if ($LASTEXITCODE) { throw "Source pair check failed" }
           uv sync --locked --group dev --extra serve
           if ($LASTEXITCODE) { throw "Agent setup failed" }
-          uv run --frozen --group dev --extra serve python -m pytest -q --tb=short tests/serve tests/test_release_packaging.py tests/test_native_research_delivery.py tests/test_context_tool_replay.py tests/test_offline_token_count.py tests/test_project_lcm.py::test_core_matches_namespace_import_seams_and_documented_fixes
       - name: Install frozen web dependencies
         working-directory: gui
         run: pnpm install --frozen-lockfile
@@ -97,20 +96,6 @@ jobs:
           npm ci --no-audit --no-fund
           if ($LASTEXITCODE) { throw "Desktop setup failed" }
           node node_modules/electron/install.js
-      - name: Check the web client
-        working-directory: gui
-        run: |
-          pnpm run check
-          if ($LASTEXITCODE) { throw "Web check failed" }
-          pnpm run build
-      - name: Check desktop lifecycle and protocol
-        working-directory: gui/apps/desktop
-        env:
-          MISAKA_DEV_AGENT_DIR: ${{ github.workspace }}/agent
-        run: |
-          npm test
-          if ($LASTEXITCODE) { throw "Desktop unit tests failed" }
-          if ($IsLinux) { xvfb-run -a npm run test:e2e } else { npm run test:e2e }
       - name: Assemble a native candidate outside the CLI distribution
         working-directory: agent
         run: python scripts/build_desktop.py --target "$env:DESKTOP_TARGET" --gui-dir ../gui --output-dir ../candidate
@@ -176,3 +161,115 @@ jobs:
           path: |
             candidate/desktop-manifest*.json
             candidate/Desktop-SHA256SUMS*
+
+  tests:
+    if: github.event.repository.private == false && github.repository == 'AlexenderSokolov/Misaka-Desktop-Pilot'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.host == 'windows' && '[{"runner":"windows-2025","target":"windows-x86_64"}]' || inputs.host == 'linux' && '[{"runner":"ubuntu-24.04","target":"linux-x86_64"}]' || inputs.host == 'mac' && '[{"runner":"macos-15","target":"darwin-arm64"}]' || '[{"runner":"windows-2025","target":"windows-x86_64"},{"runner":"ubuntu-24.04","target":"linux-x86_64"},{"runner":"macos-15","target":"darwin-arm64"}]') }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PYTHONUTF8: "1"
+      POWERSHELL_TELEMETRY_OPTOUT: "1"
+      MISAKA_TELEMETRY: "0"
+      DESKTOP_TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: source
+      - uses: actions/checkout@v4
+        with:
+          repository: Luciole-Studio/Misaka-Agent
+          ref: 59e4aad78c91f02d74f78c7b152ff35b92f8cd1c
+          persist-credentials: false
+          path: upstream
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: upstream/.python-version
+      - name: Check both reviewed source trees
+        id: pin
+        run: |
+          python source/prepare.py
+          if ($LASTEXITCODE) { throw "Source identity mismatch" }
+          $pair = Get-Content agent/release/desktop/versions.json -Raw | ConvertFrom-Json
+          "pnpm=$($pair.pnpm)" >> $env:GITHUB_OUTPUT
+          "node=$($pair.node)" >> $env:GITHUB_OUTPUT
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.22"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ steps.pin.outputs.node }}
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ steps.pin.outputs.pnpm }}
+      - name: Prepare Ubuntu desktop probes
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth weston libfuse2t64 libgtk-3-0t64 libnss3 libasound2t64 fonts-noto-cjk
+      - name: Prepare the pinned Agent and service dependencies
+        working-directory: agent
+        env:
+          MISAKA_HOME: ${{ runner.temp }}/misaka-test
+          MISAKA_OFFLINE: "1"
+        run: |
+          python scripts/build_desktop.py --verify-only --target "$env:DESKTOP_TARGET" --gui-dir ../gui
+          if ($LASTEXITCODE) { throw "Source pair check failed" }
+          uv sync --locked --group dev --extra serve
+          if ($LASTEXITCODE) { throw "Agent setup failed" }
+      - name: Test with Poppler on Windows
+        if: runner.os == 'Windows'
+        run: |
+          $bin = Join-Path $env:RUNNER_TEMP "pdf-tools"
+          & "$env:CONDA/Scripts/conda.exe" create --yes --quiet --prefix "$bin" --override-channels --channel conda-forge poppler
+          if ($LASTEXITCODE) { throw "Missing Poppler" }
+          "$bin/Library/bin" >> $env:GITHUB_PATH
+          "POPPLER_DATADIR=$bin/Library/share/poppler" >> $env:GITHUB_ENV
+      - name: Verify research, reading, and offline service
+        working-directory: agent
+        env:
+          MISAKA_HOME: ${{ runner.temp }}/misaka-test
+          MISAKA_OFFLINE: "1"
+        run: |
+          uv run --frozen --group dev --extra serve python -m pytest -q --tb=short tests/serve tests/test_release_packaging.py tests/test_native_research_delivery.py tests/test_context_tool_replay.py tests/test_offline_token_count.py tests/test_project_lcm.py::test_core_matches_namespace_import_seams_and_documented_fixes
+      - name: Install frozen web dependencies
+        working-directory: gui
+        run: pnpm install --frozen-lockfile
+      - name: Install frozen desktop dependencies
+        working-directory: gui/apps/desktop
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE) { throw "Desktop setup failed" }
+          node node_modules/electron/install.js
+      - name: Check the web client
+        working-directory: gui
+        run: |
+          pnpm run check
+          if ($LASTEXITCODE) { throw "Web check failed" }
+          pnpm run build
+      - name: Browser integration on Linux
+        if: runner.os == 'Linux'
+        working-directory: gui
+        env:
+          MISAKA_OFFLINE: "1"
+          MISAKA_TEST_AGENT: ${{ github.workspace }}/agent
+        run: |
+          pnpm exec playwright install chromium
+          if ($LASTEXITCODE) { throw "Browser setup failed" }
+          pnpm exec playwright test e2e/live.spec.ts --trace off --reporter=list
+      - name: Check desktop lifecycle and protocol
+        working-directory: gui/apps/desktop
+        env:
+          MISAKA_DEV_AGENT_DIR: ${{ github.workspace }}/agent
+        run: |
+          npm test
+          if ($LASTEXITCODE) { throw "Desktop unit tests failed" }
+          if ($IsLinux) { xvfb-run -a npm run test:e2e } else { npm run test:e2e }

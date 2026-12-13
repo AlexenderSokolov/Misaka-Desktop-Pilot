@@ -1,0 +1,40 @@
+name: Desktop contract and packaging checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.12.22"
+      - name: Verify the local plan and frozen contract
+        env:
+          MISAKA_OFFLINE: "1"
+          MISAKA_HOME: ${{ runner.temp }}/misaka-test
+        run: |
+          python scripts/build_desktop.py --verify-only
+          uv sync --locked --group dev --extra serve
+          uv run --frozen --group dev --extra serve python scripts/export_gui_contract.py --check
+      - name: Exercise isolated service and packaging tests
+        env:
+          MISAKA_OFFLINE: "1"
+          MISAKA_HOME: ${{ runner.temp }}/misaka-test
+        run: |
+          uv run --frozen --group dev --extra serve python -m pytest -q tests/serve tests/test_packaging.py tests/test_release_packaging.py
+          git diff --exit-code
