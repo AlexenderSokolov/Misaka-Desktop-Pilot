@@ -130,6 +130,12 @@ test("installer stages a distinct version and requires a successful health check
   assert.ok(probe > 0 && Math.min(firstLink, register) > probe);
   assert.match(installer.slice(probe, firstLink), /IfErrors/);
   assert.match(installer.slice(probe, firstLink), /Abort/);
+  const activation = installer.slice(installer.indexOf("tryActivate:"), firstLink);
+  assert.match(activation, /IntOp \$3 \$3 - 1/);
+  assert.match(activation, /IfFileExists .* failed/);
+  assert.match(activation, /IfErrors 0 activated/);
+  assert.doesNotMatch(activation, /ExecWait/);
+  assert.match(installer.slice(probe, firstLink), /StrCpy \$2 43/);
 });
 
 test("uninstaller removes app files only and leaves profiles and user projects alone", () => {

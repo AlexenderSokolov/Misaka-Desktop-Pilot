@@ -46,6 +46,7 @@ FunctionEnd
 
 Section "Misaka"
   SetShellVarContext current
+  StrCpy $2 41
   ; Extract into a sibling so a power loss cannot reserve the final slot.
   ClearErrors
   CreateDirectory "$LOCALAPPDATA\Programs\Misaka"
@@ -57,25 +58,41 @@ Section "Misaka"
   SetOutPath "$INSTDIR"
   IfErrors prepareFailed
   File /r "${PAYLOAD}\*.*"
+  IfErrors failed
   DetailPrint "检查本机服务、应用文件和协议版本…"
+  StrCpy $2 42
   ClearErrors
   ExecWait '"$INSTDIR\Misaka.exe" --misaka-verify-install' $0
   IfErrors failed
   StrCmp $0 0 passed
+  StrCpy $2 43
   failed:
     SetOutPath "$TEMP"
     RMDir /r "$INSTDIR"
   prepareFailed:
     MessageBox MB_ICONSTOP "启动检查未通过。已保留旧版快捷方式、原有设置和项目。请核对安装包来源，关闭旧版后重试。" /SD IDOK
-    SetErrorLevel 1
+    SetErrorLevel $2
     Abort
   passed:
+  StrCpy $2 44
   ClearErrors
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   IfErrors failed
   SetOutPath "$TEMP"
+  ; A process that just exited can leave handles on the staged directory
+  ; briefly. Retry only the rename, never a failed verification or overwrite.
+  StrCpy $2 45
+  StrCpy $3 20
+  tryActivate:
+  IfFileExists "${LOCATION}\*.*" failed
+  ClearErrors
   Rename "$INSTDIR" "${LOCATION}"
-  IfErrors failed
+  IfErrors 0 activated
+  IntOp $3 $3 - 1
+  IntCmp $3 0 failed failed
+  Sleep 500
+  Goto tryActivate
+  activated:
   StrCpy $INSTDIR "${LOCATION}"
   SetOutPath "$INSTDIR"
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT} · ${SLOT}"

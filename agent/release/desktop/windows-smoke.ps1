@@ -27,8 +27,9 @@ New-Item -ItemType Directory -Path $project, $profile -Force | Out-Null
 $originals = @("$project/原文.md", "$profile/settings.json")
 foreach ($file in $originals) { Set-Content $file -Value '{}' -NoNewline }
 function Invoke-DesktopProbe([string]$Program, [string]$Argument) {
+    Write-Host "Checking $([IO.Path]::GetFileName($Program)) $Argument"
     $result = Start-Process -FilePath $Program -ArgumentList $Argument -WindowStyle Hidden -PassThru -Wait
-    if ($result.ExitCode -ne 0) { throw "Desktop check exited with $($result.ExitCode)" }
+    if ($result.ExitCode -ne 0) { throw "Desktop check for $([IO.Path]::GetFileName($Program)) exited with $($result.ExitCode)" }
 }
 Invoke-DesktopProbe $installer '/S'
 $before = (Get-FileHash $shortcut).Hash
@@ -43,7 +44,7 @@ try {
     & makensis /V2 /INPUTCHARSET UTF8 '/DAPP_VERSION=99.0.0' '/DSLOT=invalid-test' "/DPAYLOAD=$payload" "/DOUTPUT=$broken" "$Gui/apps/desktop/build/installer.nsi"
     if ($LASTEXITCODE) { throw 'Could not build the damaged upgrade fixture.' }
     $failed = Start-Process -FilePath $broken -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
-    if ($failed.ExitCode -eq 0) { throw 'Damaged upgrade was accepted.' }
+    if ($failed.ExitCode -ne 43) { throw "Damaged upgrade expected a failed app check, got $($failed.ExitCode)." }
 } finally {
     [IO.File]::WriteAllBytes($index, $saved)
 }
