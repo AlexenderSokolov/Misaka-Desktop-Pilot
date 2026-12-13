@@ -32,6 +32,16 @@ python ../Misaka-Desktop-Pilot/start.py
 
 [Desktop verification](https://github.com/AlexenderSokolov/Misaka-Desktop-Pilot/actions/workflows/pilot.yml) 由维护者手动启动，在 Windows x64、Linux x64 和 Apple Silicon 上分别进行原生验证。详情以各次运行结果为准。工作流仅保留校验值和构建清单，无自动发布。预览构建尚无公开发行签名和公证。请勿在公开的提交、问题或日志中包含个人材料、模型配置、密钥或本机工作记录。
 
+### 桌面端运行条件
+
+| 系统 | 内测格式 | 说明 |
+| --- | --- | --- |
+| Windows x64 | Setup.exe | 按用户安装，启动自检通过后才切换快捷方式。升级前先退出旧版。 |
+| macOS Apple Silicon | DMG | 没有开发者签名或公证。尚未验证 Intel Mac。 |
+| Linux x64 | deb、AppImage | Ubuntu 24.04 优先使用 deb。AppImage 依赖系统允许用户命名空间。若无法启用 Chromium 沙箱，改用 deb。 |
+
+Linux 在两版 Ubuntu 上分别验证 deb 的 X11 和 Wayland 启动。22.04 要求 AppImage 实际启动。24.04 若限制用户命名空间，则检查便携版明确拒绝无沙箱启动。24.04 的 Electron 交互测试使用已安装 deb 中与 npm 包逐字节相同的沙箱组件，随原生构建执行。完整验证请选择 `all`。
+
 ## 来源与许可
 
 基于 [Luciole Studio 的 Misaka Agent](https://github.com/Luciole-Studio/Misaka-Agent) 和社区贡献，修改了研究流程、上下文处理、图形界面、桌面运行时和构建流程。感谢 xinmo114514 的原始界面贡献，详见 [GUI 来源说明](gui/docs/provenance.md)。
