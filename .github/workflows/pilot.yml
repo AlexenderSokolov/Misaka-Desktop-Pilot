@@ -86,7 +86,7 @@ jobs:
           if [[ "$(. /etc/os-release && echo "$VERSION_ID")" == "22.04" ]]; then
             libs=(libfuse2 libgtk-3-0 libasound2)
           fi
-          sudo apt-get install -y xvfb xauth weston libnss3 fonts-noto-cjk poppler-utils "${libs[@]}"
+          sudo apt-get install -y xvfb xauth xdotool openbox dbus-daemon weston libnss3 fonts-noto-cjk poppler-utils "${libs[@]}"
       - name: Prepare the pinned Agent and service dependencies
         working-directory: agent
         env:
@@ -134,36 +134,68 @@ jobs:
           trap 'kill "$compositor" || true' EXIT
           for i in {1..30}; do test -S "$XDG_RUNTIME_DIR/wayland-1" && break; sleep 1; done
           WAYLAND_DISPLAY=wayland-1 "$binary" --ozone-platform=wayland --misaka-verify-install
-          if [[ "$RUNNER_OS" == Linux && "$(. /etc/os-release && echo "$VERSION_ID")" == 24.04 ]]; then
-            # The npm archive alone cannot initialize a Chromium sandbox here.
-            # Use only the identical helper from the deb installed above.
-            (
-              cd "$GITHUB_WORKSPACE/gui/apps/desktop"
-              helper="$(dirname "$binary")/chrome-sandbox"
-              bundled=node_modules/electron/dist/chrome-sandbox
-              cmp "$helper" "$bundled"
-              if ! unshare --user true 2>/dev/null; then
-                test "$(stat -c '%u:%a' "$helper")" = "0:4755"
-                mv "$bundled" "$bundled.npm"
-                trap 'mv -f "$bundled.npm" "$bundled"' EXIT
-                ln -s "$helper" "$bundled"
-              fi
-              export MISAKA_OFFLINE=1 MISAKA_DEV_AGENT_DIR="$GITHUB_WORKSPACE/agent"
-              xvfb-run -a npm run test:e2e
-            )
-          fi
+          # Ubuntu 24.04 applies its desktop sandbox policy to the installed app.
+          # In a fresh, isolated X server, check the actual window, not just HTTP.
+          xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- bash -s "$binary" <<'UI'
+          set -euo pipefail
+          export LC_ALL=C.UTF-8 MISAKA_OFFLINE=1
+          export HOME="$(mktemp -d "$RUNNER_TEMP/桌面 测试.XXXXXXXX")"
+          export XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share" XDG_CACHE_HOME="$HOME/.cache"
+          openbox --sm-disable &
+          wm=$!
+          sleep 1
+          "$1" --ozone-platform=x11 &
+          pid=$!
+          trap 'kill "$pid" "$wm" 2>/dev/null || true' EXIT
+          wait_for_desk() {
+            for i in {1..90}; do
+              kill -0 "$pid"
+              for win in $(xdotool search --onlyvisible --name '.*' 2>/dev/null || true); do
+                title=$(xdotool getwindowname "$win" 2>/dev/null || true)
+                if [[ "$title" == *'研究工作台'* ]]; then
+                  window="$win"
+                  echo "Installed workbench visible on X11"
+                  return 0
+                fi
+              done
+              # A fresh CI desktop can display the app's keyring warning.
+              # This X server contains only our own disposable session.
+              xdotool key Return || true
+              sleep 1
+            done
+            echo 'Timed out waiting for the installed workbench' >&2
+            return 1
+          }
+          wait_for_desk
+          xdotool windowfocus "$window" key ctrl+r
+          sleep 3
+          wait_for_desk
+          xdotool windowfocus "$window" key ctrl+q
+          for i in {1..35}; do
+            if ! kill -0 "$pid" 2>/dev/null; then
+              wait "$pid"
+              kill "$wm" 2>/dev/null || true
+              trap - EXIT
+              echo "Installed app quit gracefully"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo 'Installed app did not exit' >&2
+          exit 1
+          UI
           sudo apt-get remove -y misaka-desktop
           test ! -e "$binary"
-          if [[ "$(. /etc/os-release && echo "$VERSION_ID")" == 22.04 ]] || unshare --user true 2>/dev/null; then
-            xvfb-run -a ./Misaka-Desktop-*-linux-x64.AppImage --misaka-verify-install
+          rc=0
+          xvfb-run -a ./Misaka-Desktop-*-linux-x64.AppImage --misaka-verify-install 2>"$RUNNER_TEMP/appimage-check.log" || rc=$?
+          cat "$RUNNER_TEMP/appimage-check.log"
+          if [[ "$rc" == 0 ]]; then
             echo "AppImage sandboxed startup verified" >> "$GITHUB_STEP_SUMMARY"
           else
-            rc=0
-            xvfb-run -a ./Misaka-Desktop-*-linux-x64.AppImage --misaka-verify-install 2>"$RUNNER_TEMP/appimage-check.log" || rc=$?
-            cat "$RUNNER_TEMP/appimage-check.log"
+            test "$(. /etc/os-release && echo "$VERSION_ID")" = 24.04
             test "$rc" = 2
-            grep -F 'Misaka requires the Chromium sandbox.' "$RUNNER_TEMP/appimage-check.log"
-            echo "No user namespaces on this host. Verified that AppImage refuses to run without its sandbox. Use the deb package." >> "$GITHUB_STEP_SUMMARY"
+            grep -Fx 'Misaka requires the Chromium sandbox.' "$RUNNER_TEMP/appimage-check.log"
+            echo "Verified that AppImage refuses to run without its sandbox here. Use the deb package." >> "$GITHUB_STEP_SUMMARY"
           fi
           grep -Fx '{}' "$HOME/.config/Misaka/MisakaHome/settings.json"
           grep -Fx fixture "$HOME/原文.md"
@@ -318,5 +350,5 @@ jobs:
           npm test
           if ($LASTEXITCODE) { throw "Desktop unit tests failed" }
           if ('${{ matrix.runner }}' -eq 'ubuntu-24.04') {
-            "Ubuntu 24.04 Electron E2E requires the installed deb and runs in the native job." >> $env:GITHUB_STEP_SUMMARY
+            "On Ubuntu 24.04 the native job tests the installed GUI under X11. Run linux-jammy for the six npm Electron cases." >> $env:GITHUB_STEP_SUMMARY
           } elseif ($IsLinux) { xvfb-run -a npm run test:e2e } else { npm run test:e2e }

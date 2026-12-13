@@ -40,7 +40,7 @@ python ../Misaka-Desktop-Pilot/start.py
 | macOS Apple Silicon | DMG | 没有开发者签名或公证。尚未验证 Intel Mac。 |
 | Linux x64 | deb、AppImage | Ubuntu 24.04 优先使用 deb。AppImage 依赖系统允许用户命名空间。若无法启用 Chromium 沙箱，改用 deb。 |
 
-Linux 在两版 Ubuntu 上分别验证 deb 的 X11 和 Wayland 启动。22.04 要求 AppImage 实际启动。24.04 若限制用户命名空间，则检查便携版明确拒绝无沙箱启动。24.04 的 Electron 交互测试使用已安装 deb 中与 npm 包逐字节相同的沙箱组件，随原生构建执行。完整验证请选择 `all`。
+Linux 在两版 Ubuntu 上分别验证 deb 的 X11 和 Wayland 启动。22.04 要求 AppImage 实际启动。24.04 若限制用户命名空间，则检查便携版明确拒绝无沙箱启动。两版系统都在原生任务里打开已安装的工作台，检查窗口、重新加载和退出。直接从 npm 启动 Electron 的六项开发测试在 Linux 上使用 22.04，24.04 的托管环境无法直接启动 npm 版本。完整验证请选择 `all`。
 
 ## 来源与许可
 
