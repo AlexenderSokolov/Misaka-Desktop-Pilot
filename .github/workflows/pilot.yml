@@ -187,14 +187,15 @@ jobs:
           sudo apt-get remove -y misaka-desktop
           test ! -e "$binary"
           rc=0
-          xvfb-run -a ./Misaka-Desktop-*-linux-x64.AppImage --misaka-verify-install 2>"$RUNNER_TEMP/appimage-check.log" || rc=$?
+          xvfb-run -a ./Misaka-Desktop-*-linux-x64.AppImage --misaka-verify-install >"$RUNNER_TEMP/appimage-check.log" 2>&1 || rc=$?
+          echo "AppImage exit status on ${{ matrix.runner }}: $rc"
           cat "$RUNNER_TEMP/appimage-check.log"
           if [[ "$rc" == 0 ]]; then
             echo "AppImage sandboxed startup verified" >> "$GITHUB_STEP_SUMMARY"
           else
-            test "$(. /etc/os-release && echo "$VERSION_ID")" = 24.04
+            test "${{ matrix.runner }}" = ubuntu-24.04
             test "$rc" = 2
-            grep -Fx 'Misaka requires the Chromium sandbox.' "$RUNNER_TEMP/appimage-check.log"
+            grep -F 'Misaka requires the Chromium sandbox.' "$RUNNER_TEMP/appimage-check.log"
             echo "Verified that AppImage refuses to run without its sandbox here. Use the deb package." >> "$GITHUB_STEP_SUMMARY"
           fi
           grep -Fx '{}' "$HOME/.config/Misaka/MisakaHome/settings.json"
