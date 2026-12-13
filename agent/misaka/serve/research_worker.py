@@ -1,0 +1,78 @@
+"""One isolated native headless driver. No credentials or prompts on the command line."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+from contextlib import closing
+
+from misaka.config import CFG, current_config
+from misaka.core.platform import processes, tasks
+from misaka.core.research import node, runs, workflow
+from misaka.core.research.scope import MODELS_ENV, RUN_ENV, SCOPE_ENV
+
+
+async def drive(con, run, *, resume, text, request_id=None):
+    def acknowledge():
+        from misaka.serve import research_store
+        research_store.finish(con, request_id, "completed")
+
+    return await workflow.run(
+        con, dict(current_config()), node.ProcessSpawner(), run_id=run["id"],
+        resume=resume, clarification=text,
+        handoff=workflow.ResumeHandoff(run["root_session"], acknowledge) if resume else None,
+    )
+
+
+async def watch_parent(con, rid, pid, identity):
+    """A verified parent exit requests native settlement. Never stop another driver's run."""
+    while True:
+        observed = await asyncio.to_thread(processes.observe_liveness, pid, identity)
+        if observed.exit_kind in {"gone", "reused"}:
+            with tasks.write_txn(con):
+                current = runs.get(con, rid)
+                if current and runs._local_driver_pid(current["driver_lock"]) == os.getpid():
+                    runs.request_stop(con, rid)
+                    return
+                if not current or current["status"] == "done":
+                    return
+        await asyncio.sleep(1)
+
+
+async def supervise(con, run, spec):
+    pid, identity = spec["parentPid"], spec["parentIdentity"]
+    if (await asyncio.to_thread(processes.observe_liveness, pid, identity)).exit_kind in {"gone", "reused"}:
+        return
+    watcher = asyncio.create_task(watch_parent(con, run["id"], pid, identity))
+    try:
+        return await drive(con, run, resume=spec["resume"], text=spec["text"], request_id=spec["requestId"])
+    finally:
+        watcher.cancel()
+        await asyncio.gather(watcher, return_exceptions=True)
+
+
+def main():
+    from misaka.cli import bootstrap
+    from misaka.cli.setup import setupCli
+
+    setupCli()
+    bootstrap.install()
+    spec = json.loads(sys.stdin.buffer.readline())
+    with closing(tasks.connect(CFG["db"])) as con:
+        run = runs.get(con, spec["runId"])
+        if not run or run["workspace"] != spec["workspace"] or run["root_session"] != spec["rootSession"]:
+            return 1
+        row = con.execute("SELECT models,call_cap FROM desktop_studies WHERE run_id=?", (run["id"],)).fetchone()
+        if not row or (row["call_cap"] is None and not spec["resume"] and not run["stop_requested"]):
+            return 1
+        os.environ["MISAKA_DISABLE_PROFILE_REFRESH"] = "1"
+        os.environ[SCOPE_ENV] = run["workspace"]
+        os.environ[RUN_ENV] = run["id"]
+        os.environ[MODELS_ENV] = row["models"]
+        asyncio.run(supervise(con, run, spec))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

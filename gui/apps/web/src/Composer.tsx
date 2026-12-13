@@ -1,0 +1,320 @@
+import { useRef, useState, useEffect } from 'react'
+import {
+  ArrowUp,
+  ChevronDown,
+  FilePlus2,
+  FileText,
+  LibraryBig,
+  MessagesSquare,
+  ScanSearch,
+  Square,
+  Network,
+  X,
+  Plus,
+  Check,
+  PencilLine,
+  Clock3,
+} from 'lucide-react'
+import { ModelLayers } from './NavigationIcons'
+import { type Material, type Mode } from './api'
+import { credentialInDraft, getState, writeState } from './recovery'
+export const isSend = (key: string, composing: boolean, shift: boolean, keyCode: number) =>
+  key === 'Enter' && !composing && !shift && keyCode !== 229
+export const modes = {
+  extract: { title: '本地检索', icon: ScanSearch, info: '查找原文，无需模型' },
+  input: { title: '对话', icon: MessagesSquare, info: '结合材料提问和写作' },
+  research: { title: '新建研究', icon: Network, info: '选择范围与用量，先看计划' },
+}
+type Props = {
+  text: string
+  setText: (t: string) => void
+  mode: Mode
+  setMode: (m: Mode) => void
+  docs: Material[]
+  onRemove: (id: string) => void
+  onSend: () => void
+  onUpload: () => void
+  onLibrary: () => void
+  onSettings: () => void
+  model: string
+  busy: boolean
+  readOnly?: boolean
+  compact?: boolean
+  disabled?: boolean
+  onFilePaste?: (files: File[]) => void
+}
+export function Composer(p: Props) {
+  const { mode, docs, text } = p
+  const area = useRef<HTMLTextAreaElement>(null),
+    bar = useRef<HTMLDivElement>(null)
+  const [menu, setMenu] = useState<'mode' | 'attach' | null>(null)
+  useEffect(() => {
+    if (!menu) return
+    const out = (e: Event) => {
+      if (!bar.current?.contains(e.target as Node)) setMenu(null)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenu(null)
+    }
+    document.addEventListener('pointerdown', out)
+    document.addEventListener('keydown', key)
+    return () => {
+      document.removeEventListener('pointerdown', out)
+      document.removeEventListener('keydown', key)
+    }
+  }, [menu])
+  useEffect(() => {
+    const a = area.current
+    if (a) {
+      a.style.height = '0'
+      a.style.height = Math.min(a.scrollHeight, 180) + 'px'
+    }
+  }, [text])
+  const Icon = modes[mode].icon
+  return (
+    <div
+      className={'composer' + (p.compact ? ' compact' : '')}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) area.current?.focus()
+      }}
+    >
+      {docs.length > 0 && (
+        <div className="chips">
+          {docs.map((d) => (
+            <span className="file-chip" key={d.id}>
+              <FileText size={14} />
+              <span>{d.name}</span>
+              <button aria-label={'取消选择 ' + d.name} onClick={() => p.onRemove(d.id)}>
+                <X size={13} />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+      <textarea
+        readOnly={p.busy || p.readOnly}
+        maxLength={32000}
+        aria-label="研究问题"
+        ref={area}
+        value={text}
+        rows={1}
+        placeholder={
+          mode === 'research'
+            ? '描述你的研究问题、范围和预期成果…'
+            : mode === 'extract'
+              ? '输入关键词查找原文，或把文献拖到这里…'
+              : '向 Misaka-Agent 提问或描述任务…'
+        }
+        onChange={(e) => p.setText(e.target.value)}
+        onPaste={(e) => {
+          if (!p.onFilePaste || !e.clipboardData.files.length) return
+          e.preventDefault()
+          p.onFilePaste(Array.from(e.clipboardData.files))
+        }}
+        onKeyDown={(e) => {
+          if (isSend(e.key, e.nativeEvent.isComposing, e.shiftKey, e.keyCode)) {
+            e.preventDefault()
+            if (text.trim() && !p.busy && !p.readOnly && !p.disabled) p.onSend()
+          }
+        }}
+      />
+      <div className="composer-bar" ref={bar}>
+        <div className="menu-anchor">
+          <button
+            className="attach"
+            aria-label="添加材料"
+            title="添加材料"
+            onClick={() => setMenu(menu === 'attach' ? null : 'attach')}
+          >
+            <Plus size={19} />
+          </button>
+          {menu === 'attach' && (
+            <div className="pop up">
+              <button
+                onClick={() => {
+                  setMenu(null)
+                  p.onUpload()
+                }}
+              >
+                <FilePlus2 />
+                从电脑导入
+              </button>
+              <button
+                onClick={() => {
+                  setMenu(null)
+                  p.onLibrary()
+                }}
+              >
+                <LibraryBig />
+                从材料库选择
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="menu-anchor">
+          <button
+            aria-label="切换模式"
+            aria-expanded={menu === 'mode'}
+            className={'mode ' + mode}
+            onClick={() => setMenu(menu === 'mode' ? null : 'mode')}
+          >
+            <Icon size={16} />
+            {modes[mode].title}
+            <ChevronDown size={13} />
+          </button>
+          {menu === 'mode' && (
+            <div className={'pop modes ' + (p.compact ? 'up' : '')}>
+              {(Object.keys(modes) as Mode[]).map((m) => {
+                const I = modes[m].icon
+                return (
+                  <button
+                    key={m}
+                    aria-label={modes[m].title}
+                    aria-pressed={m === mode}
+                    onClick={() => {
+                      setMenu(null)
+                      p.setMode(m)
+                      area.current?.focus()
+                    }}
+                  >
+                    <I />
+                    <span>
+                      {modes[m].title}
+                      <small>{modes[m].info}</small>
+                    </span>
+                    {mode === m && <Check size={15} />}
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+        <div className="grow" />
+        <button className="model" title={p.model || '连接模型后可使用对话和深入研究'} onClick={p.onSettings}>
+          <ModelLayers />
+          <span>{p.model || '选择模型'}</span>
+          <ChevronDown size={13} />
+        </button>
+        <button
+          className="send"
+          aria-label="发送"
+          title="发送 (Enter)"
+          onClick={p.onSend}
+          disabled={p.disabled || p.readOnly || p.busy || !text.trim()}
+        >
+          <ArrowUp size={18} strokeWidth={2.4} />
+        </button>
+      </div>
+    </div>
+  )
+}
+
+// The service accepts a single turn. Never reuse its pending receipt or draft
+// slot for a follow-up, and never send the follow-up when the writer changes.
+export function NextMessage({
+  slot,
+  working,
+  stop,
+  canMove,
+  move,
+}: {
+  slot: string
+  working: boolean
+  stop?: () => void
+  canMove: boolean
+  move: (text: string) => void
+}) {
+  const [text, set] = useState(() => getState(slot))
+  const [parked, park] = useState(() => !!text)
+  const sensitive = credentialInDraft(text)
+  const area = useRef<HTMLTextAreaElement>(null)
+  function change(next: string) {
+    set(next)
+    writeState(slot, next)
+    if (!next) park(false)
+  }
+  function edit() {
+    park(false)
+    requestAnimationFrame(() => area.current?.focus())
+  }
+  if (!working && !text) return null
+  return (
+    <section
+      className={'composer compact next-message' + (working ? '' : ' ready')}
+      aria-label="本机待发消息"
+    >
+      {parked || !working ? (
+        <p className="held-text">{text}</p>
+      ) : (
+        <textarea
+          ref={area}
+          aria-label="下一条消息"
+          maxLength={32000}
+          rows={2}
+          placeholder="先写下一条，回答结束后再确认发送…"
+          value={text}
+          onChange={(e) => change(e.target.value)}
+          onKeyDown={(e) => {
+            if (isSend(e.key, e.nativeEvent.isComposing, e.shiftKey, e.keyCode)) {
+              e.preventDefault()
+              if (text.trim() && !sensitive) park(true)
+            }
+          }}
+        />
+      )}
+      <div className="row">
+        <span className="queue-label">
+          <Clock3 size={15} />
+          {sensitive
+            ? '可能含有密钥，未保存'
+            : !working && !canMove
+              ? '请先处理输入框中的草稿'
+              : parked || !working
+                ? '本机待发 · 不会自动发送'
+                : '本轮无法插话，补充内容仅留在本机'}
+        </span>
+        <div className="grow" />
+        {text && (
+          <button className="text-btn" onClick={() => change('')}>
+            移除
+          </button>
+        )}
+        {working ? (
+          <>
+            {parked ? (
+              <button className="secondary" onClick={edit}>
+                <PencilLine />
+                编辑
+              </button>
+            ) : (
+              <button className="secondary" disabled={!text.trim() || sensitive} onClick={() => park(true)}>
+                排到下一条
+              </button>
+            )}
+            <button
+              className="send"
+              title="仅停止当前回答"
+              aria-label="停止回答"
+              onClick={stop}
+              disabled={!stop}
+            >
+              <Square size={15} fill="currentColor" />
+            </button>
+          </>
+        ) : (
+          <button
+            className="secondary"
+            disabled={!canMove}
+            onClick={() => {
+              move(text)
+              change('')
+            }}
+          >
+            放入输入框
+          </button>
+        )}
+      </div>
+    </section>
+  )
+}

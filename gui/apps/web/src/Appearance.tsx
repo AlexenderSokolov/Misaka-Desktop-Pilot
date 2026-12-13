@@ -1,0 +1,88 @@
+import { useState } from 'react'
+import { Moon, Sun, Check } from 'lucide-react'
+import { Dialog } from './Panels'
+import { getState, writeState } from './recovery'
+import { families } from './palettes'
+const darkTheme = families[0].dark
+const themes = families.flatMap((f) => [f.dark, f.light])
+const scales = [
+  ['compact', '紧凑'],
+  ['standard', '标准'],
+  ['comfortable', '舒适'],
+]
+function appearance() {
+  const theme = themes.find((t) => t.id === getState('misaka:theme')) || darkTheme
+  const density = scales.find(([key]) => key === getState('misaka:density'))?.[0] || 'standard'
+  return { theme, density }
+}
+export function applyAppearance({ theme, density } = appearance()) {
+  const root = document.documentElement
+  root.style.colorScheme = theme.mode
+  root.dataset.theme = theme.id
+  root.dataset.density = density
+  for (const [key, value] of Object.entries(theme.colors)) root.style.setProperty('--' + key, value)
+}
+export function Appearance({ close }: { close: () => void }) {
+  const [{ theme, density }, set] = useState(appearance)
+  const family = families.find((f) => f.dark === theme || f.light === theme)!
+  function change(next = theme, size = density) {
+    applyAppearance({ theme: next, density: size })
+    set({ theme: next, density: size })
+    if (next !== theme) writeState('misaka:theme', next.id)
+    if (size !== density) writeState('misaka:density', size)
+  }
+  return (
+    <Dialog title="外观与主题" close={close}>
+      <div className="preference">
+        <span>明暗</span>
+        <div className="switch">
+          <button aria-pressed={theme.mode === 'light'} onClick={() => change(family.light)}>
+            <Sun />
+            浅色
+          </button>
+          <button aria-pressed={theme.mode === 'dark'} onClick={() => change(family.dark)}>
+            <Moon />
+            深色
+          </button>
+        </div>
+      </div>
+      <div className="palettes">
+        {families.map((f) => {
+          const chosen = f === family
+          const variant = theme.mode === 'light' ? f.light : f.dark
+          const c = variant.colors
+          return (
+            <button key={f.name} onClick={() => change(variant)} aria-pressed={chosen}>
+              <span
+                className="swatch"
+                style={{ background: c['surface-0'], borderColor: c['border'] }}
+                aria-hidden
+              >
+                <span style={{ background: c['surface-2'] }} />
+                <span style={{ background: c.accent }} />
+                <span style={{ background: c['text-main'] }} />
+              </span>
+              {f.name}
+              {chosen && <Check />}
+            </button>
+          )
+        })}
+      </div>
+      <div className="preference">
+        文字大小
+        <div className="switch">
+          {scales.map(([key, name]) => (
+            <button key={key} aria-pressed={density === key} onClick={() => change(theme, key)}>
+              {name}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="foot">
+        <button className="primary" onClick={close}>
+          完成
+        </button>
+      </div>
+    </Dialog>
+  )
+}

@@ -8,14 +8,14 @@
 
 ## 开发与验证
 
-[Agent](agent/) 与 [GUI](gui/) 是同时测试的两棵源码树。[版本表](agent/release/desktop/versions.json) 记录构建工具和目标平台。两棵树的 Git 标识见 [source-lock.json](source-lock.json)。
+[Agent](agent/) 与 [GUI](gui/) 分别存放 Agent 的改动文件和完整的 GUI 源码。Agent 其余文件取自公开的 [Misaka-Agent 固定提交](https://github.com/Luciole-Studio/Misaka-Agent/commit/59e4aad78c91f02d74f78c7b152ff35b92f8cd1c)。[版本表](agent/release/desktop/versions.json) 记录构建工具和目标平台。[准备脚本](prepare.py) 校验上游 Git 树，并从品牌图形的几何定义生成安装图标。
 
-在仓库的同级空目录下运行 `python ../Misaka-Desktop-Pilot/prepare.py`，即可得到供 [桌面构建说明](gui/apps/desktop/README.md) 使用的独立 agent 和 gui 工作区。修改源代码之后运行 `python prepare.py --lock` 更新锁定文件，再一起提交。构建使用已提交的源码。
+在仓库的同级空目录下运行 `python ../Misaka-Desktop-Pilot/prepare.py`，即可得到供 [桌面构建说明](gui/apps/desktop/README.md) 使用的独立 agent 和 gui 工作区。需要 Python 3.13、Git 和首次访问上游仓库的网络连接。构建使用已提交的源码。详见 [工作台使用方法](agent/docs/joint-pilot.md)。
 
-[Desktop verification](../../actions/workflows/pilot.yml) 由维护者手动启动，在 Windows x64、Linux x64 和 Apple Silicon 上分别进行原生验证。详情以各次运行结果为准。工作流仅保留校验值和构建清单，无自动发布。预览构建尚无公开发行签名和公证。请勿在公开的提交、问题或日志中包含个人材料、模型配置、密钥或本机工作记录。
+[Desktop verification](https://github.com/AlexenderSokolov/Misaka-Desktop-Pilot/actions/workflows/pilot.yml) 由维护者手动启动，在 Windows x64、Linux x64 和 Apple Silicon 上分别进行原生验证。详情以各次运行结果为准。工作流仅保留校验值和构建清单，无自动发布。预览构建尚无公开发行签名和公证。请勿在公开的提交、问题或日志中包含个人材料、模型配置、密钥或本机工作记录。
 
 ## 来源与许可
 
 基于 [Luciole Studio 的 Misaka Agent](https://github.com/Luciole-Studio/Misaka-Agent) 和社区贡献，修改了研究流程、上下文处理、图形界面、桌面运行时和构建流程。感谢 xinmo114514 的原始界面贡献，详见 [GUI 来源说明](gui/docs/provenance.md)。
 
-Apache-2.0 · [Agent 许可](agent/LICENSE) · [Agent 署名](agent/NOTICE) · [GUI 许可](gui/LICENSE) · [GUI 署名](gui/NOTICE)。第三方组件适用各自的许可。
+Apache-2.0 · [Agent 许可](LICENSE) · [Agent 署名](NOTICE) · [GUI 许可](gui/LICENSE) · [GUI 署名](gui/NOTICE)。第三方组件适用各自的许可。

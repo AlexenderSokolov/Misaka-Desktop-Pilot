@@ -1,0 +1,290 @@
+"""Passage-level checks over an already authorized, immutable text layer.
+
+Offsets count Unicode code points in Source.text(). Lexical overlap is only a
+way of suggesting where to look. It never verifies a model's interpretation.
+"""
+from __future__ import annotations
+
+import hashlib
+import heapq
+import re
+from collections import defaultdict
+from difflib import SequenceMatcher
+
+CITE = re.compile(r"\[(\d{1,7}):(\d{1,7})\]")
+_BREAK = re.compile(r"\r?\n(?:[ \t]*\r?\n)+")
+_SENTENCE = re.compile(r"(?:[^。！？!?.\r\n]|\.(?=\d)){1,1000}[。！？!?.]?")
+_PATH = re.compile(r"(?i)(?:(?:file|https?)://|[a-z]:[\\/]|[/\\]|\.\.?[\\/]).+|[^\r\n]+\.(?:docx?|md|pdf|txt|html?)")
+_CLAIM_END = re.compile(r"(?:[。！？!?]+|\.(?=\s|$|\[))(?:[ \t]*\[\d{1,7}:\d{1,7}\])*|\r?\n")
+
+
+def manuscript(body):
+    """A location or a list of citation markers alone is not a delivery."""
+    for line in CITE.sub("", body).splitlines():
+        if re.match(r"\s*#{1,6}\s+", line) or re.fullmatch(r"\s*!?\[[^]]*]\([^)]+\)\s*", line):
+            continue
+        text = line.strip(" \t#*。.:：<>")
+        if re.search(r"\w", text) and not _PATH.fullmatch(text):
+            return True
+    return False
+
+
+def paragraphs(body, base):
+    """Preserve verbatim Markdown and the range to replace for a proposed edit."""
+    old = base.get("paragraphs", [])
+    number = base.get("number", 0) + 1
+    parts = []
+    start = 0
+    for end, next_start in [(m.start(), m.end()) for m in _BREAK.finditer(body)] + [(len(body), len(body))]:
+        text = body[start:end]
+        if text.strip():
+            parts.append({"id": f"p{number}-{len(parts) + 1}", "text": text,
+                          "start": start, "end": end, "pending": []})
+        start = next_start
+    # Equal-sized replacements retain lineage, never the old semantic check.
+    # For ambiguous splits/joins allocate fresh identities and require new checks.
+    diff = SequenceMatcher(None, [p["text"] for p in old], [p["text"] for p in parts])
+    for op, i, j, a, b in diff.get_opcodes():
+        if op in ("equal", "replace") and j - i == b - a:
+            for new, prior in zip(parts[a:b], old[i:j]):
+                new["id"] = prior["id"]
+        elif op == "replace":
+            for new in parts[a:b]:
+                new["unknownLineage"] = True
+    return parts
+
+
+def _claims(part):
+    """Keep uncited assertions distinct from their cited neighbours."""
+    text, claims = part["text"], []
+    start = 0
+    for end in [m.end() for m in _CLAIM_END.finditer(text)] + [len(text)]:
+        sentence = text[start:end]
+        pages = sorted({int(n) for a, n in CITE.findall(sentence) if int(a) == 1})
+        if manuscript(re.sub(r"\[\^[^\]\s]+]", "", sentence)):
+            claims.append({"id": f"{part['id']}-c{len(claims) + 1}", "text": sentence, "pages": pages,
+                           "start": part["start"] + start, "end": part["start"] + end})
+        elif pages and claims and not re.search(r"\w", CITE.sub("", sentence)):
+            # Standalone trailing locators on the next line refer to the last sentence.
+            last = claims[-1]
+            last["pages"] = sorted(set(last["pages"]) | set(pages))
+            last["text"] = text[last["start"] - part["start"]:end]
+            last["end"] = part["start"] + end
+        start = end
+    return claims
+
+
+def _terms(text):
+    text = re.sub(r"[\W_]", "", text.casefold())
+    return {text[i:i + 2] for i in range(len(text) - 1)}
+
+
+def _candidates(page, claim):
+    """Search the entire page including omitted middles and trailing notes."""
+    words = _terms(CITE.sub("", claim))
+
+    def rank():
+        for match in _SENTENCE.finditer(page):
+            quote = match[0].strip()
+            if quote:
+                start = match.start() + len(match[0]) - len(match[0].lstrip())
+                score = len(words & _terms(quote))
+                yield score, start, quote
+
+    best = heapq.nlargest(2, rank(), key=lambda hit: hit[0])
+    for index, (score, start, quote) in enumerate(best):
+        # Include a second, similarly relevant sentence for comparison. It
+        # may contradict the first. Only a reader can classify that relation.
+        if index and (score < 2 or score * 2 < best[0][0] or quote == best[0][2]):
+            break
+        yield {"start": start, "quote": quote, "relation": "pending", "verified": False, "matched": bool(score),
+               "reason": "请对照同页原句核实本段判断。" if score else "仅定位到页，请选取准确原句。"}
+
+
+def layer_digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _claim_ids(claims, quote):
+    """A shared page alone cannot connect every sentence to every quote."""
+    if len(claims) <= 1:
+        return [claim["id"] for claim in claims]
+    terms = _terms(quote)
+    scores = [(len(_terms(CITE.sub("", claim["text"])) & terms), claim["id"]) for claim in claims]
+    best = max(score for score, _ in scores)
+    return [cid for score, cid in scores if score == best and best]
+
+
+def _anchor(run, label, number, page, layer, pid, row, claims):
+    start, quote = row["start"], row["quote"]
+    end = start + len(quote)
+    return {**row, "label": label, "index": 1, "page": number, "sourceId": run["sourceId"],
+            "printedPage": run.get("printedPages", {}).get(str(number)), "claimIds": _claim_ids(claims, quote),
+            "version": run["sourceVersion"], "layer": layer, "paragraphId": pid, "end": end,
+            "before": page[max(0, start - 96):start], "after": page[end:end + 96]}
+
+
+def _checked_rows(checks, pages, parts, base):
+    known = {p["id"] for p in base.get("paragraphs", [])}
+    allowed = {(p["id"], int(n)) for p in parts for a, n in CITE.findall(p["text"]) if int(a) == 1}
+    rows = defaultdict(list)
+    seen = set()
+    for row in checks:
+        pid, number, quote = row["paragraphId"], row["page"], row["quote"]
+        if pid not in known or (pid, number) not in allowed or number not in pages:
+            raise ValueError("引文页或段落已改变。请先核对正文中的引用，再提交原句。")
+        if not quote.strip() or not row["reason"].strip():
+            raise ValueError("请选择原句并填写核对理由。")
+        page = pages[number]
+        start = row.get("start")
+        if start is None:
+            start = page.find(quote)
+            if page.find(quote, start + 1) >= 0:
+                raise ValueError("原句多次出现，请在原页选定具体位置。")
+        if start < 0 or page[start:start + len(quote)] != quote:
+            raise ValueError("原句和所选页不一致，请重新选取。")
+        key = (pid, number, start, quote)
+        if key in seen:
+            raise ValueError("同一句原文不能重复核对。")
+        seen.add(key)
+        rows[pid, number].append({**row, "start": start, "verified": row["relation"] != "pending",
+                                  "checkedBy": "作者", "reason": row["reason"].strip()})
+    return rows
+
+
+def _matches(ref, row):
+    start, end = row["start"], row["start"] + len(row["quote"])
+    if ref.get("checkedBy") == "作者":
+        return (start, end) == (ref["start"], ref["end"])
+    return row["quote"] == ref["quote"] or ref["start"] <= start < end <= ref["end"]
+
+
+def _retained(saved, supplied, claims, changed):
+    """A check replaces one anchor. Editing a claim never disposes of a competing one."""
+    for ref in saved:
+        if changed and ref["relation"] not in ("pending", "contradict"):
+            continue
+        if any(_matches(ref, row) for row in supplied) or (supplied and ref.get("matched") is False):
+            continue
+        row = {**ref, "claimIds": _claim_ids(claims, ref["quote"])}
+        if changed:
+            row["verified"] = False
+            if ref.get("checkedBy"):
+                row["reason"] = "正文已修改，请重核原判断。"
+        yield row
+
+
+def _author_record(text):
+    """A short, first-person verification note from old desk clients."""
+    return bool(re.fullmatch(r"(?:作者|本人|我)?(?:已|曾)?(?:核对|复核|核实)(?:过|后|了)?的?"
+                             r"(?:判断|说明|原文|数据|范围|分母|口径|出处|条件|页码)?", CITE.sub("", text).strip(" 。")))
+
+
+def _practice_edit(base, part):
+    # Only the fixed exercise permits shortening a previously checked
+    # measurement. Do not transfer that check to a new denominator or page.
+    claim = CITE.sub("", part["text"]).strip(" 。")
+    if _author_record(claim):
+        return True
+    prior = next((p["text"] for p in base.get("paragraphs", [])
+                  if CITE.findall(p["text"]) == CITE.findall(part["text"])), "")
+    if not prior or base.get("pending"):
+        return False
+    excerpt = re.sub(r"^(?:作者|本人)?(?:保留|摘录)\s*", "", claim)
+    measured = re.fullmatch(r"(\w+?)\s*(\d+(?:\.\d+)?%)", excerpt)
+    return bool(measured and prior.startswith(measured[1]) and measured[2] in prior)
+
+
+def evidence(run, pages, label, body, *, base, checks, review, proposal, example=False):
+    parts = paragraphs(body, base)
+    checked = _checked_rows(checks, pages, parts, base)
+    previous = {p["id"]: p for p in base.get("paragraphs", [])}
+    original = defaultdict(list)
+    for ref in base.get("sources", []):
+        if ref.get("paragraphId"):
+            original[ref["paragraphId"], ref["page"]].append(ref)
+    refs, pending, layers = [], [], {}
+    for index, part in enumerate(parts, 1):
+        text, pid = part["text"], part["id"]
+        part["claims"] = _claims(part)
+        prior = previous.get(pid, {}).get("text", "")
+        if run["practice"] and (example or (text == prior and previous.get(pid, {}).get("lesson"))):
+            part["lesson"] = True
+        cited = sorted({(int(a), int(n)) for a, n in CITE.findall(text)})
+        local = []
+        for number, claim in enumerate(part["claims"], 1):
+            if not claim["pages"] and not part.get("lesson"):
+                part["pending"].append(f"第 {number} 句未关联原文，请补充引用。{claim['text'].strip()[:80]}")
+        for source, n in cited:
+            page = pages.get(n, "")
+            if source != 1 or not page.strip():
+                part["pending"].append(f"引文 [{source}:{n}] 未获准或不可定位。")
+                continue
+            if n not in layers:
+                layers[n] = layer_digest(page)
+            claims = [c for c in part["claims"] if n in c["pages"]]
+            supplied = checked[pid, n]
+            saved = [ref for ref in original[pid, n] if ref["layer"] == layers[n]
+                     and ref["version"] == run["sourceVersion"]]
+            retained = list(_retained(saved, supplied, claims, text != prior))
+            local.extend(retained)
+            if not saved or text != prior:
+                candidates = list(_candidates(page, "".join(c["text"] for c in claims)))
+                if not candidates and not supplied and not retained:
+                    part["pending"].append(f"第 {n} 页缺少可定位的原句。")
+                if not proposal and run["practice"] and (example or base and _practice_edit(base, part)):
+                    for row in candidates:
+                        row.update(relation="support", verified=True, checkedBy="演示", reason="内置练习的核对项。")
+                elif (not proposal and base and not base.get("sources") and len(parts) == len(cited) == 1
+                      and len(candidates) == 1 and candidates[0]["quote"] == page.strip() and _author_record(text)):
+                    # Old clients used a single author declaration to repair a
+                    # sole missing locator. Never clear existing counterevidence.
+                    candidates[0].update(relation="support", verified=True, checkedBy="作者",
+                                         reason=review or "作者补正了唯一出处并声明已核对。")
+                for row in candidates:
+                    anchor = _anchor(run, label, n, page, layers[n], pid, row, claims)
+                    if not row["matched"] and (supplied or retained):
+                        continue
+                    if not any(_matches(anchor, r) for r in (*supplied, *retained)):
+                        local.append(anchor)
+            local.extend(_anchor(run, label, n, page, layers[n], pid, row, claims) for row in supplied)
+        kinds = {ref["relation"] for ref in local}
+        if "contradict" in kinds:
+            part["pending"].append("存在反证，请重新核对或修改本段。")
+        if "pending" in kinds:
+            part["pending"].append("原句与本段判断的关系尚待核实。")
+        if kinds and kinds <= {"indirect", "same_source"}:
+            part["pending"].append("本段只有转引或同源材料，仍缺直接依据。")
+        supported = {cid for ref in local if ref["relation"] == "support" and len(ref["claimIds"]) == 1
+                     for cid in ref["claimIds"]}
+        if not part["pending"] and any(c["pages"] and c["id"] not in supported for c in part["claims"]):
+            part["pending"].append("有判断未能单独关联支持原句，请分段核对。")
+        if proposal and prior != text and not part["pending"]:
+            part["pending"].append("新建议需要作者核对。")
+        refs.extend({**ref, "paragraphNumber": index} for ref in local)
+        pending.extend(f"第 {index} 段 · {note}" for note in part["pending"])
+    return parts, refs, pending
+
+
+def links(run, refs):
+    """Use the frozen handoff version, never the current contents of the note."""
+    return [{"noteId": item["noteId"], "noteVersion": item["noteVersion"],
+             "part": item["part"], "page": item["page"],
+             "paragraphIds": list(dict.fromkeys(r["paragraphId"] for r in refs if r["page"] == item["page"]))}
+            for item in run["chosen"] if item.get("noteId")]
+
+
+def review_issues(items, checks, review):
+    """Apply decisions to this version only. A general remark cannot resolve a list."""
+    rows = [dict(item) for item in items]
+    remaining = [i for i, item in enumerate(items, 1) if item["decision"] == "待核"]
+    if review and not checks and len(remaining) == 1:
+        checks = [{"index": remaining[0], "decision": "修订", "reason": review}]
+    seen = set()
+    for change in checks:
+        i = change["index"]
+        if i in seen or not 1 <= i <= len(rows) or not change["reason"].strip():
+            raise ValueError("请逐项核对问题编号与处置理由。")
+        seen.add(i)
+        rows[i - 1].update(decision=change["decision"], reason=change["reason"].strip(), checkedBy="作者")
+    return rows

@@ -1,0 +1,72 @@
+{
+  "change": {
+    "kind": "interaction",
+    "objectId": "session_1",
+    "sequence": 7,
+    "serverInstanceId": "service_1",
+    "workspaceId": "workspace_1"
+  },
+  "hello": {
+    "agentVersion": "0.19.31",
+    "apiMajors": [
+      1
+    ],
+    "capabilities": [
+      "events",
+      "workspaces",
+      "reading",
+      "sessions",
+      "setup",
+      "research"
+    ],
+    "serverInstanceId": "service_1"
+  },
+  "interaction": {
+    "expiresAt": "2026-12-12T12:00:00Z",
+    "id": "interaction_1",
+    "kind": "question",
+    "ownerInstanceId": "owner_1",
+    "questions": [
+      {
+        "header": "研究范围",
+        "multiSelect": false,
+        "options": [
+          {
+            "description": "比对记载的日月。",
+            "label": "日期"
+          }
+        ],
+        "question": "想先核对哪一项？"
+      }
+    ],
+    "revision": 2,
+    "sessionId": "session_1",
+    "workspaceId": "workspace_1"
+  },
+  "receipt": {
+    "requestId": "request_1",
+    "status": "accepted"
+  },
+  "snapshot": {
+    "allowedActions": [
+      "abort"
+    ],
+    "error": "",
+    "id": "session_1",
+    "messages": [
+      {
+        "role": "user",
+        "sourceIds": [
+          "source_1"
+        ],
+        "text": "两份县志的记载有何不同？"
+      }
+    ],
+    "ownerInstanceId": "owner_1",
+    "preview": "",
+    "revision": 2,
+    "state": "working",
+    "title": "县志中的水灾",
+    "workspaceId": "workspace_1"
+  }
+}

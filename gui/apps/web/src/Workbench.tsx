@@ -1,0 +1,403 @@
+import { useMemo, useState } from 'react'
+import {
+  Archive,
+  ArchiveRestore,
+  BookOpen,
+  FileText,
+  MessageCircle,
+  NotebookPen,
+  Search,
+  Workflow,
+  History,
+  ArrowUpRight,
+} from 'lucide-react'
+import {
+  type Material,
+  type Message,
+  type Mode,
+  type Row,
+  type Session,
+  type Setup,
+  type Study,
+  splitReference,
+} from './api'
+import { type DeskRun, statuses } from './desk/service'
+import { Dialog, Alert } from './Panels'
+import { credentialInDraft, getState, writeState } from './recovery'
+import { err } from './api'
+import { examples } from './examples'
+
+const archiveKey = (w: string) => 'misaka:archive:' + w
+
+// Only session IDs are kept. The transcript remains in its original workspace.
+export function useArchive(workspace: string) {
+  const [version, update] = useState(0)
+  const ids = useMemo(() => {
+    try {
+      const value: unknown = JSON.parse(getState(archiveKey(workspace)) || '[]')
+      if (Array.isArray(value) && value.every((id) => typeof id === 'string')) return new Set<string>(value)
+    } catch {}
+    return new Set<string>()
+  }, [workspace, version])
+  function toggle(id: string) {
+    const next = new Set(ids)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    const value = next.size ? JSON.stringify([...next]) : ''
+    if (!workspace || value.length > 32000 || next.size > 512) return false
+    writeState(archiveKey(workspace), value)
+    update((v) => v + 1)
+    return true
+  }
+  return { ids, toggle }
+}
+
+type SearchProps = {
+  w: string
+  close: () => void
+  sessions: Row[]
+  active?: Session
+  archive: Set<string>
+  changeArchive: (id: string) => void
+  openSession: (id: string) => void
+  openMessage: (index: number) => void
+  openHome: () => void
+  studies: Study[]
+  deskRuns: DeskRun[]
+  docs: Material[]
+  openDesk: (id: string) => void
+  openStudy: (id: string) => void
+  openExample: (i: number) => void
+  read: (id: string, page: number) => void
+}
+
+function excerpt(text: string, query: string) {
+  const from = Math.max(0, text.toLocaleLowerCase().indexOf(query) - 18)
+  return (from ? '…' : '') + text.slice(from, from + 78) + (text.length > from + 78 ? '…' : '')
+}
+export function ProjectSearch(p: SearchProps) {
+  const [search, setSearch] = useState('')
+  const [scope, setScope] = useState<'项目' | '草稿' | '已归档'>('项目')
+  const q = search.trim().toLocaleLowerCase()
+  const match = (name: string) => name.toLocaleLowerCase().includes(q)
+  const local = useMemo(
+    () =>
+      p.sessions.map((s) => ({
+        ...s,
+        draft: getState('draft:' + p.w + ':session:' + s.id),
+        next: getState('queue:' + p.w + ':session:' + s.id),
+      })),
+    [p.w, p.sessions],
+  )
+  const homeDraft = getState('draft:' + (p.w || 'new') + ':home:')
+  const project = scope === '项目'
+  const items = []
+  if (scope !== '已归档' && homeDraft && match(homeDraft))
+    items.push(
+      <button className="result" key="home" onClick={p.openHome}>
+        <NotebookPen />
+        <span>
+          新对话草稿<small>{excerpt(homeDraft, q)}</small>
+        </span>
+      </button>,
+    )
+  for (const s of local) {
+    const archived = p.archive.has(s.id)
+    if (scope === '草稿' ? !(s.draft || s.next) : archived !== (scope === '已归档')) continue
+    const draft = [s.draft, s.next].find((t) => !!t && match(t))
+    if (!match(s.title) && !draft) continue
+    items.push(
+      <div className="search-item" key={'chat:' + s.id}>
+        <button className="result" onClick={() => p.openSession(s.id)}>
+          <MessageCircle />
+          <span>
+            {s.title}
+            {draft && (
+              <small>
+                {draft === s.next ? '待发' : '草稿'} · {excerpt(draft, q)}
+              </small>
+            )}
+          </span>
+        </button>
+        <button
+          className="icon"
+          title={archived ? '恢复到最近对话' : '在本机归档'}
+          aria-label={(archived ? '恢复对话 ' : '归档对话 ') + s.title}
+          onClick={() => p.changeArchive(s.id)}
+        >
+          {archived ? <ArchiveRestore /> : <Archive />}
+        </button>
+      </div>,
+    )
+  }
+  if (project) {
+    if (q && p.active && !p.archive.has(p.active.id))
+      p.active.messages.forEach((m, i) => {
+        if (match(m.text))
+          items.push(
+            <button className="result" key={'msg:' + i} onClick={() => p.openMessage(i)}>
+              <MessageCircle />
+              <span>
+                {excerpt(m.text, q)}
+                <small>当前对话 · 第 {i + 1} 条</small>
+              </span>
+            </button>,
+          )
+      })
+    for (const s of p.deskRuns)
+      if (match(s.question))
+        items.push(
+          <button className="result" key={'desk:' + s.id} onClick={() => p.openDesk(s.id)}>
+            <NotebookPen />
+            <span>{s.question}</span>
+            <small>{statuses[s.status]}</small>
+          </button>,
+        )
+    for (const s of p.studies)
+      if (match(s.question))
+        items.push(
+          <button className="result" key={'study:' + s.id} onClick={() => p.openStudy(s.id)}>
+            <Workflow />
+            <span>{s.question}</span>
+            <small>旧版研究</small>
+          </button>,
+        )
+    for (const d of p.docs)
+      if (match(d.name))
+        items.push(
+          <button className="result" key={'doc:' + d.id} onClick={() => p.read(d.id, 1)}>
+            <FileText />
+            <span>{d.name}</span>
+            <small>{d.pages} 页</small>
+          </button>,
+        )
+    examples.forEach((e, i) => {
+      if (match(e.title + e.tag))
+        items.push(
+          <button className="result" key={'ex:' + i} onClick={() => p.openExample(i)}>
+            <BookOpen />
+            <span>{e.title}</span>
+            <small>示例</small>
+          </button>,
+        )
+    })
+  }
+  return (
+    <Dialog title="搜索" close={p.close} wide>
+      <div className="search">
+        <Search />
+        <input
+          type="search"
+          aria-label="搜索内容"
+          placeholder="当前对话正文、标题、草稿、材料与研究"
+          autoFocus
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+        />
+      </div>
+      <div className="search-controls" role="group" aria-label="搜索范围">
+        {(['项目', '草稿', '已归档'] as const).map((name) => (
+          <button key={name} aria-pressed={scope === name} onClick={() => setScope(name)}>
+            {name}
+          </button>
+        ))}
+      </div>
+      <div className="doclist search-list">
+        {items.length ? (
+          items
+        ) : (
+          <p className="hint">
+            {q ? '没有匹配结果。' : scope === '已归档' ? '还没有归档的对话。' : '没有待处理的草稿。'}
+          </p>
+        )}
+      </div>
+      <p className="hint">归档只隐藏本机列表中的对话，仍可恢复。草稿不会发送给模型。</p>
+    </Dialog>
+  )
+}
+
+const methods = [
+  ['快速了解', '请用几句话概括材料回答的问题、主要结论和适用范围。标出关键页码。'],
+  ['梳理论证', '请列出论点、证据和推理步骤，指出缺少依据的环节。'],
+  ['对照', '请对照不同出处，分别列出相同与相异的说法、各自口径和页码。'],
+  ['重读', '请回到相关原文，核对上下文、附注和可能改变结论的反例。'],
+  ['追问前提', '这项判断依赖哪些前提？请区分原文明确说明和需要另行证明的部分。'],
+  ['换角度', '请从材料未充分记录的群体出发，提出另一种可检验的解释。'],
+  ['换理论', '请换一种理论解释同一现象，说明哪条新证据能区分两种解释。'],
+  ['继续提问', '根据尚未核实的部分，提出一个最值得追查的问题，说明从哪一页开始。'],
+]
+export function Methods({
+  close,
+  append,
+  recent,
+  mode,
+  canPlan,
+}: {
+  close: () => void
+  append: (value: string) => void
+  recent: Message[]
+  mode: Mode
+  canPlan: boolean
+}) {
+  const previous = recent
+    .filter((m) => m.role === 'user')
+    .reverse()
+    .slice(0, 5)
+  return (
+    <Dialog title="方法与工具" close={close} wide>
+      <p className="explain">
+        选择一种读法，把提问追加到草稿。你可以继续修改，确认后再发送。
+        {mode === 'extract' &&
+          (canPlan ? '将切换到新建研究，先核对材料和计划。' : '当前为本地检索，分析原文请切换到对话。')}
+      </p>
+      <div className="doclist method-list">
+        {methods.map(([name, prompt]) => (
+          <button key={name} className="result" aria-label={name} onClick={() => append(prompt)}>
+            <span>
+              {name}
+              <small>{prompt}</small>
+            </span>
+            <ArrowUpRight />
+          </button>
+        ))}
+      </div>
+      {!!previous.length && (
+        <details className="recent-prompts">
+          <summary>
+            <History size={15} />
+            用过的问题 · 当前对话
+          </summary>
+          {previous.map((m, i) => (
+            <button className="result" key={i} onClick={() => append(m.text)}>
+              {excerpt(m.text, '')}
+            </button>
+          ))}
+        </details>
+      )}
+    </Dialog>
+  )
+}
+
+export function BranchDialog({
+  message,
+  docs,
+  close,
+  create,
+  busy,
+}: {
+  message: Message
+  docs: Material[]
+  close: () => void
+  create: (text: string, ids: string[]) => Promise<void>
+  busy: boolean
+}) {
+  const [draft, setDraft] = useState(message.text)
+  const [include, setInclude] = useState(false)
+  const [error, setError] = useState('')
+  const sources = docs.filter((d) => message.sourceIds?.includes(d.id))
+  const canInclude = !!sources.length && sources.length === message.sourceIds?.length
+  return (
+    <Dialog
+      title="从消息另开对话"
+      close={() => {
+        if (!busy) close()
+      }}
+      wide
+    >
+      <p className="explain">只把下方文字带到新对话。原对话、研究任务和预算保持不变。创建后仍需手动发送。</p>
+      <label className="branch-text">
+        分支草稿
+        <textarea
+          rows={6}
+          readOnly={busy}
+          value={draft}
+          maxLength={32000}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+      </label>
+      {draft.length > 32000 && <Alert text="请先把草稿缩短到 32000 字符以内。" />}
+      {credentialInDraft(draft) && <Alert text="草稿里可能有密钥。请移除后再继续。" />}
+      {error && <Alert text={error + ' 请先检查最近对话，以免重复创建。'} />}
+      {canInclude && (
+        <label className="branch-sources">
+          <input type="checkbox" checked={include} onChange={(e) => setInclude(e.target.checked)} />
+          同时选中本条材料 · {sources.map((s) => s.name).join('、')}
+        </label>
+      )}
+      <div className="foot">
+        <button className="secondary" disabled={busy} onClick={close}>
+          取消
+        </button>
+        <button
+          className="primary"
+          disabled={busy || !draft.trim() || draft.length > 32000 || credentialInDraft(draft)}
+          onClick={() => {
+            setError('')
+            void create(draft, include && canInclude ? message.sourceIds! : []).catch((e) => setError(err(e)))
+          }}
+        >
+          创建分支
+        </button>
+      </div>
+    </Dialog>
+  )
+}
+
+export function ConversationInfo({
+  setup,
+  session,
+  selection,
+  project,
+  mode,
+  close,
+}: {
+  setup: Setup
+  session: Session
+  selection: Material[]
+  project: string
+  mode: Mode
+  close: () => void
+}) {
+  const replies = session.messages.filter((m) => m.role === 'assistant')
+  const local = replies.filter((m) => m.mode === 'extract').length
+  const citations = new Set<string>()
+  for (const m of replies)
+    for (const ref of splitReference(m.text, m.sourceIds ?? [])) {
+      if (typeof ref !== 'string') citations.add(ref.source + ':' + ref.page)
+    }
+  const provider = setup.providers.find((p) => p.id === setup.provider)
+  return (
+    <Dialog title="上下文与费用" close={close}>
+      <dl className="conversation-info">
+        <dt>当前项目</dt>
+        <dd>{project}</dd>
+        <dt>默认模型</dt>
+        <dd>
+          {setup.configured ? setup.provider + '/' + setup.model : '未配置'}
+          {setup.configured && provider?.baseUrl && <small>{provider.baseUrl}</small>}
+        </dd>
+        <dt>可见消息</dt>
+        <dd>
+          {session.messages.length} 条 · 本地检索 {local} 次
+        </dd>
+        <dt>回答中的引文</dt>
+        <dd>涉及 {citations.size} 页</dd>
+        <dt>输入框已选</dt>
+        <dd>{selection.length ? selection.map((s) => s.name).join('、') : '未选材料'}</dd>
+        <dt>当前状态</dt>
+        <dd>
+          {session.stopping
+            ? '正在停止'
+            : { idle: '空闲', working: '正在回答', paused: '暂停中', error: '需要核对' }[session.state]}
+        </dd>
+      </dl>
+      <p className="explain">
+        这里统计对话里可见的内容与引用标记。实际发送的片段、压缩范围和核验结果需另行核对。
+      </p>
+      <p className="hint">
+        {mode === 'extract' ? '本地检索不调用模型。' : ''}
+        对话服务未返回用量账单，费用未知。正式研究的调用次数和上限可在对应研究中查看。
+      </p>
+    </Dialog>
+  )
+}

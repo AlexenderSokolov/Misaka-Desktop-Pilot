@@ -1,0 +1,354 @@
+{
+  "$defs": {
+    "Change": {
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "objectId": {
+          "title": "Objectid",
+          "type": "string"
+        },
+        "sequence": {
+          "minimum": 0,
+          "title": "Sequence",
+          "type": "integer"
+        },
+        "serverInstanceId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Serverinstanceid",
+          "type": "string"
+        },
+        "workspaceId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Workspaceid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "serverInstanceId",
+        "workspaceId",
+        "sequence",
+        "kind",
+        "objectId"
+      ],
+      "title": "Change",
+      "type": "object"
+    },
+    "Hello": {
+      "properties": {
+        "agentVersion": {
+          "title": "Agentversion",
+          "type": "string"
+        },
+        "apiMajors": {
+          "items": {
+            "exclusiveMinimum": 0,
+            "type": "integer"
+          },
+          "minItems": 1,
+          "title": "Apimajors",
+          "type": "array"
+        },
+        "capabilities": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Capabilities",
+          "type": "array"
+        },
+        "serverInstanceId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Serverinstanceid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "apiMajors",
+        "serverInstanceId",
+        "agentVersion",
+        "capabilities"
+      ],
+      "title": "Hello",
+      "type": "object"
+    },
+    "Interaction": {
+      "properties": {
+        "expiresAt": {
+          "title": "Expiresat",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "question",
+            "projectTrust"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "ownerInstanceId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Ownerinstanceid",
+          "type": "string"
+        },
+        "questions": {
+          "items": {
+            "$ref": "#/$defs/Question"
+          },
+          "title": "Questions",
+          "type": "array"
+        },
+        "revision": {
+          "minimum": 0,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "sessionId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Sessionid",
+          "type": "string"
+        },
+        "workspaceId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Workspaceid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "sessionId",
+        "workspaceId",
+        "ownerInstanceId",
+        "revision",
+        "kind",
+        "questions",
+        "expiresAt"
+      ],
+      "title": "Interaction",
+      "type": "object"
+    },
+    "Message": {
+      "properties": {
+        "role": {
+          "enum": [
+            "user",
+            "assistant"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "sourceIds": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "title": "Sourceids",
+          "type": "array"
+        },
+        "text": {
+          "title": "Text",
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "text"
+      ],
+      "title": "Message",
+      "type": "object"
+    },
+    "Option": {
+      "properties": {
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "description"
+      ],
+      "title": "Option",
+      "type": "object"
+    },
+    "Question": {
+      "properties": {
+        "header": {
+          "title": "Header",
+          "type": "string"
+        },
+        "multiSelect": {
+          "title": "Multiselect",
+          "type": "boolean"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/Option"
+          },
+          "title": "Options",
+          "type": "array"
+        },
+        "question": {
+          "title": "Question",
+          "type": "string"
+        }
+      },
+      "required": [
+        "header",
+        "question",
+        "options",
+        "multiSelect"
+      ],
+      "title": "Question",
+      "type": "object"
+    },
+    "Receipt": {
+      "properties": {
+        "requestId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Requestid",
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "accepted",
+            "completed",
+            "rejected",
+            "unknown"
+          ],
+          "title": "Status",
+          "type": "string"
+        }
+      },
+      "required": [
+        "requestId",
+        "status"
+      ],
+      "title": "Receipt",
+      "type": "object"
+    },
+    "Snapshot": {
+      "properties": {
+        "allowedActions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowedactions",
+          "type": "array"
+        },
+        "error": {
+          "default": "",
+          "title": "Error",
+          "type": "string"
+        },
+        "id": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Id",
+          "type": "string"
+        },
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/Message"
+          },
+          "title": "Messages",
+          "type": "array"
+        },
+        "ownerInstanceId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Ownerinstanceid",
+          "type": "string"
+        },
+        "preview": {
+          "default": "",
+          "title": "Preview",
+          "type": "string"
+        },
+        "revision": {
+          "minimum": 0,
+          "title": "Revision",
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "idle",
+            "working",
+            "error",
+            "paused"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "workspaceId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "title": "Workspaceid",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "workspaceId",
+        "ownerInstanceId",
+        "revision",
+        "title",
+        "state",
+        "allowedActions",
+        "messages"
+      ],
+      "title": "Snapshot",
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "change": {
+      "$ref": "#/$defs/Change"
+    },
+    "hello": {
+      "$ref": "#/$defs/Hello"
+    },
+    "interaction": {
+      "$ref": "#/$defs/Interaction"
+    },
+    "receipt": {
+      "$ref": "#/$defs/Receipt"
+    },
+    "snapshot": {
+      "$ref": "#/$defs/Snapshot"
+    }
+  },
+  "required": [
+    "hello",
+    "snapshot",
+    "receipt",
+    "interaction",
+    "change"
+  ],
+  "title": "GuiContract",
+  "type": "object"
+}
