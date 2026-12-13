@@ -11,7 +11,7 @@ on:
       host:
         description: Native operating systems
         type: choice
-        options: [all, linux, windows, mac]
+        options: [all, linux, linux-jammy, windows, mac]
         default: all
         required: true
 permissions:
@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.host == 'windows' && '[{"runner":"windows-2025","target":"windows-x86_64"}]' || inputs.host == 'linux' && '[{"runner":"ubuntu-24.04","target":"linux-x86_64"}]' || inputs.host == 'mac' && '[{"runner":"macos-15","target":"darwin-arm64"}]' || '[{"runner":"windows-2025","target":"windows-x86_64"},{"runner":"ubuntu-24.04","target":"linux-x86_64"},{"runner":"macos-15","target":"darwin-arm64"}]') }}
+        include: ${{ fromJSON(inputs.host == 'windows' && '[{"runner":"windows-2025","target":"windows-x86_64"}]' || inputs.host == 'linux-jammy' && '[{"runner":"ubuntu-22.04","target":"linux-x86_64"}]' || inputs.host == 'linux' && '[{"runner":"ubuntu-24.04","target":"linux-x86_64"}]' || inputs.host == 'mac' && '[{"runner":"macos-15","target":"darwin-arm64"}]' || '[{"runner":"windows-2025","target":"windows-x86_64"},{"runner":"ubuntu-24.04","target":"linux-x86_64"},{"runner":"macos-15","target":"darwin-arm64"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     defaults:
@@ -82,7 +82,11 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth weston libfuse2t64 libgtk-3-0t64 libnss3 libasound2t64 fonts-noto-cjk
+          libs=(libfuse2t64 libgtk-3-0t64 libasound2t64)
+          if [[ "$(. /etc/os-release && echo "$VERSION_ID")" == "22.04" ]]; then
+            libs=(libfuse2 libgtk-3-0 libasound2)
+          fi
+          sudo apt-get install -y xvfb xauth weston libnss3 fonts-noto-cjk poppler-utils "${libs[@]}"
       - name: Prepare the pinned Agent and service dependencies
         working-directory: agent
         env:
@@ -173,7 +177,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.host == 'windows' && '[{"runner":"windows-2025","target":"windows-x86_64"}]' || inputs.host == 'linux' && '[{"runner":"ubuntu-24.04","target":"linux-x86_64"}]' || inputs.host == 'mac' && '[{"runner":"macos-15","target":"darwin-arm64"}]' || '[{"runner":"windows-2025","target":"windows-x86_64"},{"runner":"ubuntu-24.04","target":"linux-x86_64"},{"runner":"macos-15","target":"darwin-arm64"}]') }}
+        include: ${{ fromJSON(inputs.host == 'windows' && '[{"runner":"windows-2025","target":"windows-x86_64"}]' || inputs.host == 'linux-jammy' && '[{"runner":"ubuntu-22.04","target":"linux-x86_64"}]' || inputs.host == 'linux' && '[{"runner":"ubuntu-24.04","target":"linux-x86_64"}]' || inputs.host == 'mac' && '[{"runner":"macos-15","target":"darwin-arm64"}]' || '[{"runner":"windows-2025","target":"windows-x86_64"},{"runner":"ubuntu-24.04","target":"linux-x86_64"},{"runner":"macos-15","target":"darwin-arm64"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
     defaults:
@@ -220,7 +224,11 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth weston libfuse2t64 libgtk-3-0t64 libnss3 libasound2t64 fonts-noto-cjk
+          libs=(libfuse2t64 libgtk-3-0t64 libasound2t64)
+          if [[ "$(. /etc/os-release && echo "$VERSION_ID")" == "22.04" ]]; then
+            libs=(libfuse2 libgtk-3-0 libasound2)
+          fi
+          sudo apt-get install -y xvfb xauth weston libnss3 fonts-noto-cjk poppler-utils "${libs[@]}"
       - name: Prepare the pinned Agent and service dependencies
         working-directory: agent
         env:
