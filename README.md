@@ -6,6 +6,24 @@
 - 可以先使用示例材料演练。正式研究需要自行配置模型，开工前检查参与者、发出的内容、页码和调用上限。
 - 成员可提出带依据的问题。总管记录处理理由。保留待核事项、稿件版本和原文定位，交付前请自行复核引文和数值。
 
+## 从源码启动浏览器版
+
+在工作目录旁克隆本仓库，使用 Git、Python 3.13、uv 和版本表指定的 Node.js、pnpm。以下命令在一个空的工作目录运行。
+
+```sh
+python ../Misaka-Desktop-Pilot/prepare.py
+cd agent
+uv sync --locked --group dev --extra serve
+cd ../gui
+pnpm install --frozen-lockfile
+pnpm run build
+cd ..
+python ../Misaka-Desktop-Pilot/start.py --check
+python ../Misaka-Desktop-Pilot/start.py
+```
+
+窗口将显示本机地址与两分钟内有效的配对码。把配对码填入浏览器，进入“共读与研究”。服务仅监听本机。此入口在 Windows 使用当前用户的 LocalAppData 目录，在其他系统使用用户主目录，单独保存到 Misaka-Research-Pilot。命令行版、桌面版与此入口各用独立配置。保存工作后按 Ctrl+C 停止服务。
+
 ## 开发与验证
 
 [Agent](agent/) 与 [GUI](gui/) 分别存放 Agent 的改动文件和完整的 GUI 源码。Agent 其余文件取自公开的 [Misaka-Agent 固定提交](https://github.com/Luciole-Studio/Misaka-Agent/commit/59e4aad78c91f02d74f78c7b152ff35b92f8cd1c)。[版本表](agent/release/desktop/versions.json) 记录构建工具和目标平台。[准备脚本](prepare.py) 校验上游 Git 树，并从品牌图形的几何定义生成安装图标。

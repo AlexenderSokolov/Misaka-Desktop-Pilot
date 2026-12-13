@@ -633,7 +633,13 @@ def package(
         if output.is_relative_to(runtime):
             raise ValueError("Write the installer outside the runtime.")
         verify_runtime(runtime, plan.agent_version, plan.target)
-        subprocess.run([commands["pnpm"], "run", "build"], cwd=gui, env=env, check=True)
+        # Dependencies were installed from the frozen lock. Invoking pnpm run
+        # under the isolated build HOME can replace that installation because
+        # its default store directory has changed. Run the installed Vite CLI.
+        subprocess.run(
+            [commands["node"], "node_modules/vite/bin/vite.js", "build", "apps/web"],
+            cwd=gui, env=env, check=True,
+        )
         env.update(
             MISAKA_BUNDLE_DIR=str(runtime),
             MISAKA_OUTPUT_DIR=str(output),

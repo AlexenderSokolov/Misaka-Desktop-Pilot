@@ -261,6 +261,8 @@ jobs:
           pnpm run check
           if ($LASTEXITCODE) { throw "Web check failed" }
           pnpm run build
+          if ($LASTEXITCODE) { throw "Web build failed" }
+          python ../source/start.py --workspace .. --check
       - name: Browser integration on Linux
         if: runner.os == 'Linux'
         working-directory: gui
@@ -274,6 +276,7 @@ jobs:
       - name: Check desktop lifecycle and protocol
         working-directory: gui/apps/desktop
         env:
+          DEBUG: "pw:browser"
           MISAKA_DEV_AGENT_DIR: ${{ github.workspace }}/agent
         run: |
           npm test
