@@ -1,5 +1,6 @@
 """The sole stub is a loopback provider. Native locks, processes, guards, and controls are real."""
 import asyncio
+import hashlib
 import json
 
 import pytest
@@ -11,13 +12,37 @@ from tests.test_subagent_native_startup import isolated as isolated  # noqa: PLC
 
 @pytest.fixture
 def service(isolated, monkeypatch):
+    from misaka.serve import workspaces
     from misaka.serve.sessions import Sessions
+    from misaka.serve.sources import Source
 
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
     for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
         monkeypatch.delenv(name, raising=False)
-    return Sessions(isolated, lambda *_: None, lambda *_: isolated / "workspace",
-                    lambda *_: "[1:12] 带页码的材料")
+    workspace = isolated / "workspace"
+    with workspaces.catalog(isolated) as db:
+        db.execute("INSERT INTO projects VALUES('ws','原文','book','test',?,?)",
+                   (str(workspace), workspaces._identity(workspace)))
+    text = "带页码的材料"
+    data = text.encode()
+    file = workspace / "downloads" / "s1" / "test.txt"
+    file.parent.mkdir(parents=True)
+    file.write_bytes(data)
+    workspaces._register(isolated, "ws", Source(id="s1", name=file.name, kind="txt", size=len(data),
+                         pages=1, digest=hashlib.sha256(data).hexdigest(), needsOcr=False, unindexed=[text]))
+    from misaka.serve.reading import local_context_for
+    return Sessions(isolated, lambda *_: None, workspaces.workspace_path, workspaces.context_for,
+                    local_context_for=local_context_for)
+
+
+def withdraw(service):
+    from misaka.serve import desk_actions, desk_store
+    from misaka.serve.desk_commands import Privacy
+    with desk_store.transaction(service.root, "ws") as (db, state):
+        change = Privacy(action="privacy", sourceId="s1", localOnly=True, revision=state["revision"],
+                         requestId="withdraw-s1")
+        desk_actions.privacy(service.root, "ws", state, change)
+        desk_store.save(db, "ws", state)
 
 
 def configure(url):
@@ -303,3 +328,107 @@ async def test_changed_model_stops_followup_after_question(service):
             await service.turns[view["id"]].task
         assert_refused(service.receipt("turn"))
         assert len(server.requests) == 1
+
+
+@pytest.mark.parametrize("stage", ["projectTrust", "question"])
+async def test_revoke_material_while_waiting_never_sends_the_next_request(service, stage):
+    with captureServer(respond) as server:
+        configure(server.baseUrl)
+        if stage == "projectTrust":
+            local = service.root / "workspace" / home.DIR_NAME
+            local.mkdir()
+            (local / "settings.json").write_text("{}", encoding="utf-8")
+        view = service.create("ws", "权限变化")
+        question = "ASK_ONCE" if stage == "question" else "核对本段"
+        await service.submit(view["id"], packet(view, "input", "turn", text=question, sourceIds=["s1"]))
+        async with asyncio.timeout(30):
+            while not (items := service.inbox.pending("ws")):
+                assert service.receipt("turn")["status"] == "accepted"
+                await asyncio.sleep(.02)
+            item, = items
+            assert item["kind"] == stage
+            withdraw(service)
+            response = {"cancel": True} if stage == "projectTrust" else {"answers": {"先看哪里？": "B"}}
+            service.inbox.answer(item["id"], {"revision": item["revision"], **response,
+                                              "ownerInstanceId": item["ownerInstanceId"]})
+            await service.turns[view["id"]].task
+        assert len(server.requests) == (0 if stage == "projectTrust" else 1)
+        assert service.receipt("turn")["status"] == "rejected"
+        assert "材料" in service.receipt("turn")["error"]
+        if stage == "projectTrust":
+            assert not service.snapshot(view["id"])["messages"]
+
+
+async def test_revoke_material_of_prior_turn_blocks_implicit_resend(service):
+    with captureServer(respond) as server:
+        configure(server.baseUrl)
+        view = service.create("ws", "含早先摘录")
+        sid = view["id"]
+        await service.submit(sid, packet(view, "input", "first", text="原文", sourceIds=["s1"]))
+        await wait_for(service, "first")
+        withdraw(service)
+        await service.submit(sid, packet(service.snapshot(sid), "input", "second", text="再解释一次"))
+        await asyncio.wait_for(service.turns[sid].task, 25)
+        assert service.receipt("second")["status"] == "rejected" and len(server.requests) == 1
+
+
+async def test_local_lookup_remains_private_on_later_model_request(service):
+    with captureServer(respond) as server:
+        configure(server.baseUrl)
+        view = service.create("ws", "本地阅读")
+        sid = view["id"]
+        withdraw(service)
+        await service.submit(sid, packet(view, "extract", "local", text="私下查阅", sourceIds=["s1"]))
+        await wait_for(service, "local")
+        local = service.snapshot(sid)
+        assert "带页码的材料" in local["messages"][1]["text"]
+        assert not server.requests
+        await service.submit(sid, packet(local, "input", "chat", text="普通问题"))
+        await wait_for(service, "chat")
+        request, = server.requests
+        assert "普通问题" in str(request.body["messages"])
+        assert "私下查阅" not in str(request.body) and "带页码的材料" not in str(request.body)
+
+
+async def test_one_turn_context_and_output_controls_do_not_modify_defaults(service):
+    with captureServer(respond) as server:
+        configure(server.baseUrl)
+        view = service.create("ws", "调整上下文")
+        sid = view["id"]
+        body = packet(view, "input", "limit", text="核对这句话", generationSettings={
+            "contextWindow": 64000, "maxOutput": 321, "reasoning": "off"})
+        await service.submit(sid, body)
+        await wait_for(service, "limit")
+        assert len(server.requests) == 1
+        assert server.requests[0].body["max_tokens"] == 321
+        last = service.snapshot(sid)["messages"][-1]
+        assert last["contextUsage"][0]["contextWindow"] == 64000
+        assert "defaultThinkingLevel" not in home.path("settings").read_text(encoding="utf-8")
+        await service.submit(sid, packet(service.snapshot(sid), "input", "auto", text="下一句"))
+        await wait_for(service, "auto")
+        assert server.requests[-1].body["max_tokens"] != 321
+        assert service.snapshot(sid)["messages"][-1]["contextUsage"][0]["contextWindow"] == 200000
+
+
+async def test_chosen_skill_present_only_on_explicit_turn(service):
+    from misaka.serve import market
+    method = market._snapshot(service.root, "ws",market.Change(
+        action="install",id="sources",revision=0))["installed"]["sources"]
+    choices = [{"id":"sources","role":"总管","version":method["version"],"digest":method["digest"]}]
+    guide = market.methods.package("sources",method["version"])[1]
+    with captureServer(respond) as server:
+        configure(server.baseUrl)
+        view=service.create("ws","方法")
+        sid=view["id"]
+        await service.submit(sid,packet(view,"input","with-method",text="核查名册",methods=choices))
+        await wait_for(service,"with-method")
+        first=service.snapshot(sid)
+        assert first["messages"][0]["text"]=="核查名册"
+        assert first["messages"][-1]["contextUsage"][0]["methods"]==[
+            {"id":"sources","version":method["version"],"digest":method["digest"]}]
+        assert guide in json.dumps(server.requests[0].body["messages"],ensure_ascii=False).replace("\\n","\n")
+        await service.submit(sid,packet(first,"input","without",text="新问题"))
+        await wait_for(service,"without")
+        assert len(server.requests)==2
+        assert guide not in json.dumps(server.requests[-1].body["messages"],ensure_ascii=False).replace("\\n","\n")
+        assert guide not in service._lookup(sid)[1].read_text("utf8")

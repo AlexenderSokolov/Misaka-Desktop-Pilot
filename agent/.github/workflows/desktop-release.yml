@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing Agent prerelease tag with pinned GUI
+        description: Existing desktop-vX.Y.Z prerelease tag with pinned GUI
         type: string
         required: true
 
@@ -46,6 +46,8 @@ jobs:
           python scripts/build_desktop.py --verify-only --target "$env:DESKTOP_TARGET" --tag "$env:AGENT_TAG"
           if ($LASTEXITCODE) { throw "Version check failed" }
           $pair = Get-Content release/desktop/versions.json -Raw | ConvertFrom-Json
+          if ($pair.gui_repository -ne "Luciole-Studio/Misaka-GUI") { throw "For the pilot snapshot use the combined repository workflow" }
+          "repository=$($pair.gui_repository)" >> $env:GITHUB_OUTPUT
           "commit=$($pair.gui_commit)" >> $env:GITHUB_OUTPUT
           "pnpm=$($pair.pnpm)" >> $env:GITHUB_OUTPUT
           "node=$($pair.node)" >> $env:GITHUB_OUTPUT
@@ -62,7 +64,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: gui
-          repository: Luciole-Studio/Misaka-GUI
+          repository: ${{ steps.pin.outputs.repository }}
           ref: ${{ steps.pin.outputs.commit }}
           persist-credentials: false
       - uses: astral-sh/setup-uv@v6
@@ -78,6 +80,14 @@ jobs:
         if: runner.os == 'Windows'
         with:
           arch: x64
+      - name: Check the desktop release version and signing defaults
+        working-directory: agent
+        run: |
+          $v = Get-Content release/desktop/versions.json -Raw | ConvertFrom-Json
+          if ($v.desktop_version -ne $v.gui_version) { throw "Desktop and GUI versions differ" }
+          if ((Get-Content ../gui/apps/desktop/package.json -Raw | ConvertFrom-Json).version -ne $v.desktop_version) {
+            throw "Desktop checkout drift"
+          }
       - name: Prepare NSIS
         if: runner.os == 'Windows'
         run: |
@@ -89,7 +99,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb xauth weston libfuse2t64 libgtk-3-0t64 libnss3 libasound2t64 fonts-noto-cjk
+          sudo apt-get install -y xvfb xauth weston libfuse2t64 libgtk-3-0t64 libnss3 libasound2t64 fonts-noto-cjk libsecret-tools gnome-keyring dbus-x11
       - name: Verify source contracts and native service
         working-directory: agent
         env:
@@ -106,7 +116,10 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Install frozen desktop dependencies
         working-directory: gui/apps/desktop
-        run: npm ci --no-audit --no-fund
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE) { throw "Desktop setup failed" }
+          node node_modules/electron/install.js
       - name: Check the web client
         working-directory: gui
         run: |
@@ -124,7 +137,14 @@ jobs:
       - name: Assemble a native candidate outside the CLI distribution
         working-directory: agent
         run: python scripts/build_desktop.py --target "$env:DESKTOP_TARGET" --gui-dir ../gui --tag "$env:AGENT_TAG" --existing-assets "$env:RUNNER_TEMP/assets.json" --output-dir ../candidate
-      - name: Test installation, failed upgrade and removal on this disposable VM
+      - name: Check the candidate version against the application, not the CLI
+        run: |
+          $pair = Get-Content agent/release/desktop/versions.json -Raw | ConvertFrom-Json
+          $manifest = Get-Content candidate/desktop-manifest*.json -Raw | ConvertFrom-Json
+          if ($manifest.appVersion -ne $pair.desktop_version -or $manifest.agentVersion -ne $pair.agent_version) {
+            throw "Unexpected release identity"
+          }
+      - name: Test default and custom installation, failed upgrade and removal on this disposable VM
         if: runner.os == 'Windows'
         timeout-minutes: 30
         run: ./agent/release/desktop/windows-smoke.ps1 -Candidate ./candidate -Gui ./gui
@@ -141,6 +161,7 @@ jobs:
           mkdir -p "$HOME/.config/Misaka/MisakaHome"
           echo '{}' > "$HOME/.config/Misaka/MisakaHome/settings.json"
           echo 'fixture' > "$HOME/原文.md"
+          test "$(dpkg-deb --field ./Misaka-Desktop-*-linux-x64.deb Version)" = "$(node -p 'require("./desktop-manifest-linux-x64.json").appVersion')"
           sudo apt-get install -y ./Misaka-Desktop-*-linux-x64.deb
           binary="$(dpkg-query -L misaka-desktop | grep -E '^/opt/[^/]+/misaka-desktop$')"
           xvfb-run -a "$binary" --ozone-platform=x11 --misaka-verify-install
@@ -169,6 +190,7 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$mount" ./Misaka-Desktop-*-macos-arm64.dmg
           ditto "$mount/Misaka.app" "$dest/Misaka.app"
           hdiutil detach "$mount"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$dest/Misaka.app/Contents/Info.plist")" = "$(node -p 'require("./desktop-manifest-macos-arm64.json").appVersion')"
           codesign --verify --strict --deep "$dest/Misaka.app"
           "$dest/Misaka.app/Contents/MacOS/Misaka" --misaka-verify-install
           mv "$dest/Misaka.app" "$RUNNER_TEMP/removed-Misaka.app"

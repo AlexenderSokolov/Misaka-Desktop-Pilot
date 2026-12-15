@@ -9,15 +9,19 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from misaka.serve import desk_actions as actions
+from misaka.serve import desk_board, market, preferences
 from misaka.serve import desk_runner as runner
 from misaka.serve import desk_store as store
 from misaka.serve.desk_commands import (
     Control,
+    DecideExtension,
+    Decline,
     Export,
     Inquiry,
     Note,
     Plan,
     Privacy,
+    ProposeExtension,
     Revision,
     Sample,
     parse,
@@ -26,8 +30,10 @@ from misaka.serve.desk_commands import (
 BASE = "/api/v1/workspaces/{id}/desk"
 
 
-def _write(root, wid, client, data, digest):
+def _write(root, wid, client, data, digest, entry=None, guard=None, on_commit=None):
     with store.transaction(root, wid, board=isinstance(data, (Control, Privacy))) as (db, state):
+        if guard is not None:
+            guard(db, state)
         if store.check_receipt(db, wid, client, data.requestId, digest):
             return state, None
         if isinstance(data, Control) and data.action == "stop":
@@ -45,6 +51,16 @@ def _write(root, wid, client, data, digest):
             actions.save_note(root, wid, state, data)
         elif isinstance(data, Plan):
             actions.plan_run(root, wid, state, data)
+        elif isinstance(data, (ProposeExtension,DecideExtension)):
+            from misaka.serve.desk_extensions import amend
+            amend(db,root,wid,state,data)
+        elif isinstance(data, Decline):
+            run = store.find(state["runs"], data.runId)
+            if run["status"] not in ("running", "stopped", "interrupted") or run["practice"]:
+                raise HTTPException(409, "当前无法调整补证权限。")
+            if any(s.get("readPages") for s in run["stages"]):
+                raise HTTPException(409, "定向补证已派出，请核对当前进度。")
+            run["allowSupplement"] = False
         elif isinstance(data, Inquiry):
             actions.inquire(state, data)
         elif isinstance(data, Revision):
@@ -56,16 +72,23 @@ def _write(root, wid, client, data, digest):
             if data.action == "revoke":
                 actions.revoke_chain(root, wid, state, run["id"])
             else:
+                if data.action == "resumeOnOpen":
+                    if not store.can_reopen(run, entry):
+                        raise HTTPException(409, "请核对执行者、剩余额度与在途请求，再决定是否继续。")
+                    desk_board.check_recovery(db, root, wid, run)
                 actions.control(root, wid, run, data.action)
-                if data.action in ("approve", "resume"):
+                if data.action in ("approve", "resume", "resumeOnOpen"):
                     store.validate_origins(state, run)
+                    preferences.enforce_research(wid, run)
+                    market.validate(root, wid, run)
+                    if data.action == "approve":
+                        run.update(_approvedEntry=entry, _approvedVersion=run.get("planVersion"))
+                    run.pop("_lostOwner", None)
                     run["_startedAt"] = state["revision"] + 1
                     if run.get("driver") == "scoped":
-                        from misaka.serve import desk_board
                         desk_board.activate(db, root, wid, run)
             job = (data.runId, run["_attempt"])
         if isinstance(data, (Control, Privacy)):
-            from misaka.serve import desk_board
             for candidate in state["runs"]:
                 if not candidate.get("nativeRunId"):
                     continue
@@ -76,6 +99,8 @@ def _write(root, wid, client, data, digest):
                 if candidate["status"] == "limited" and candidate.get("partial"):
                     desk_board.partial(db, candidate)
         db.execute("INSERT INTO desk_receipts VALUES(?,?,?,?)", (wid, client, data.requestId, digest))
+        if on_commit is not None:
+            on_commit(db, state)
         store.save(db, wid, state)
         return state, job
 
@@ -86,28 +111,59 @@ def jobs(app):
     return app.state.desk_jobs
 
 
+def _check_recovery(root, wid, state, run):
+    store.validate_origins(state, run)
+    preferences.enforce_research(wid, run)
+    market.validate(root, wid, run)
+    with store.workspaces.catalog(root) as db:
+        desk_board.check_recovery(db, root, wid, run)
+    store.permitted(root, wid, run)
+
+
 async def dispatch(request):
     app = request.app
     root = app.state.root
     wid, client = request.path_params["id"], request.state.client_id
+    # The installed app has one trusted desktop per profile. Browser pairing
+    # identities expire, and a later pairing must not take over implicitly.
+    entry = "desktop" if request.state.is_desktop else "browser/" + client
     if request.method == "GET":
-        return JSONResponse(store.public(await asyncio.to_thread(store.read, root, wid)))
-    body = await request.json()
+        state = await asyncio.to_thread(store.read, root, wid)
+        safe = store.public(state, entry)
+        for run, item in zip(state["runs"], safe["runs"], strict=True):
+            if item["canResumeOnOpen"]:
+                try:
+                    await asyncio.to_thread(_check_recovery, root, wid, state, run)
+                    await runner.validate_plan(run)
+                except (HTTPException, OSError, RuntimeError, ValueError):
+                    item["canResumeOnOpen"] = False
+        return JSONResponse(safe)
+    state = await submit(app, wid, client, entry, await request.json())
+    return JSONResponse(store.public(state))
+
+
+async def submit(app, wid, client, entry, body, *, guard=None, on_commit=None):
+    """Use the same native command, receipt, runner and lease for every approved client."""
+    root = app.state.root
     data = parse.validate_python(body)
     digest = store.request_digest(body)
     # Authorizing a plan may need local model discovery. Never hold a write
     # transaction over that await, and compare the revision again before commit.
-    if isinstance(data, Plan) or data.action in ("approve", "resume"):
+    if isinstance(data, Plan) or data.action in ("approve", "resume", "resumeOnOpen"):
         with store.transaction(root, wid) as (db, state):
+            if guard is not None:
+                guard(db, state)
             if store.check_receipt(db, wid, client, data.requestId, digest):
-                return JSONResponse(store.public(state))
+                return state
             store.require_version(state, data.revision)
         if isinstance(data, Plan):
-            run = actions.plan_run(root, wid, state, data)
+            run = await asyncio.to_thread(actions.plan_run, root, wid, state, data)
         else:
             run = store.find(state["runs"], data.runId)
-        await runner.validate_plan(run)
-    state, job = await asyncio.to_thread(_write, root, wid, client, data, digest)
+        resolved = await runner.validate_plan(run)
+        if isinstance(data, Plan) and resolved:
+            data._resolved = resolved
+    state, job = await asyncio.to_thread(_write, root, wid, client, data, digest, entry, guard, on_commit)
     if data.action == "revoke" or (isinstance(data, Privacy) and data.localOnly):
         for run in state["runs"]:
             task = jobs(app).get((wid, run["id"]))
@@ -130,7 +186,30 @@ async def dispatch(request):
             active[key].cancel()
     if isinstance(data, Sample):
         app.state.emit(wid, "materials", state["sampleId"])
-    return JSONResponse(store.public(state))
+    return state
+
+
+def _source_pack(doc, snapshot, run, edition):
+    import hashlib
+    import io
+    import json
+    import zipfile
+
+    def encode(value):
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, indent=2).encode()
+
+    files = {"manuscript.docx": doc, "manuscript.md": snapshot["body"].encode(),
+             "sources.json": encode({"runId": run["id"], "planVersion": run.get("planVersion"),
+                                     "digest": edition.get("deliveryDigest"), "edition": snapshot})}
+    hashes = {name: hashlib.sha256(data).hexdigest() for name, data in files.items()}
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, "w") as archive:
+        for name, data in {**files, "hashes.json": encode(hashes)}.items():
+            archive.writestr(zipfile.ZipInfo(name), data, compress_type=zipfile.ZIP_DEFLATED)
+    with zipfile.ZipFile(stream) as saved:
+        if json.loads(saved.read("hashes.json")) != hashes or any(saved.read(k) != v for k,v in files.items()):
+            raise ValueError("来源包回读不符")
+    return stream.getvalue()
 
 
 def _export(root, wid, data):
@@ -156,10 +235,13 @@ def _export(root, wid, data):
     try:
         content = render_docx(**snapshot)
         verify_docx(content, **snapshot)
+        if data.sourcePack:
+            content = _source_pack(content, snapshot, run, version)
     except (OSError, ValueError) as error:
         raise HTTPException(409, "Word 副本未通过写入与回读核对，所选版本未改变。") from error
     store.require_version(store.read(root, wid), data.revision)
-    return {"filename": f"Misaka-{data.runId[:8]}-v{data.version}-{store.token()[:6]}.docx",
+    extension = "zip" if data.sourcePack else "docx"
+    return {"filename": f"Misaka-{data.runId[:8]}-v{data.version}-{store.token()[:6]}.{extension}",
             "content": base64.b64encode(content).decode("ascii")}
 
 

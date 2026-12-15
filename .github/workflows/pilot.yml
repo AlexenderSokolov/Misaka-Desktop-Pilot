@@ -27,7 +27,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.host == 'windows' && '[{"runner":"windows-2025","target":"windows-x86_64"}]' || inputs.host == 'linux-jammy' && '[{"runner":"ubuntu-22.04","target":"linux-x86_64"}]' || inputs.host == 'linux' && '[{"runner":"ubuntu-24.04","target":"linux-x86_64"}]' || inputs.host == 'mac' && '[{"runner":"macos-15","target":"darwin-arm64"}]' || '[{"runner":"windows-2025","target":"windows-x86_64"},{"runner":"ubuntu-22.04","target":"linux-x86_64"},{"runner":"ubuntu-24.04","target":"linux-x86_64"},{"runner":"macos-15","target":"darwin-arm64"}]') }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
@@ -86,7 +86,7 @@ jobs:
           if [[ "$(. /etc/os-release && echo "$VERSION_ID")" == "22.04" ]]; then
             libs=(libfuse2 libgtk-3-0 libasound2)
           fi
-          sudo apt-get install -y xvfb xauth xdotool openbox dbus-daemon weston libnss3 fonts-noto-cjk poppler-utils "${libs[@]}"
+          sudo apt-get install -y xvfb xauth xdotool openbox dbus-daemon weston libnss3 fonts-noto-cjk poppler-utils libsecret-tools gnome-keyring "${libs[@]}"
       - name: Prepare the pinned Agent and service dependencies
         working-directory: agent
         env:
@@ -109,7 +109,12 @@ jobs:
       - name: Assemble a native candidate outside the CLI distribution
         working-directory: agent
         run: python scripts/build_desktop.py --target "$env:DESKTOP_TARGET" --gui-dir ../gui --output-dir ../candidate
-      - name: Test installation, failed upgrade and removal on this disposable VM
+      - name: Check application and service version identities
+        run: |
+          $pair = Get-Content agent/release/desktop/versions.json -Raw | ConvertFrom-Json
+          $m = Get-Content candidate/desktop-manifest*.json -Raw | ConvertFrom-Json
+          if ($m.appVersion -ne $pair.desktop_version -or $m.agentVersion -ne $pair.agent_version) { throw "Version drift" }
+      - name: Test default and custom installation, failed upgrade and removal on this disposable VM
         if: runner.os == 'Windows'
         timeout-minutes: 30
         run: ./agent/release/desktop/windows-smoke.ps1 -Candidate ./candidate -Gui ./gui
@@ -240,7 +245,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.host == 'windows' && '[{"runner":"windows-2025","target":"windows-x86_64"}]' || inputs.host == 'linux-jammy' && '[{"runner":"ubuntu-22.04","target":"linux-x86_64"}]' || inputs.host == 'linux' && '[{"runner":"ubuntu-24.04","target":"linux-x86_64"}]' || inputs.host == 'mac' && '[{"runner":"macos-15","target":"darwin-arm64"}]' || '[{"runner":"windows-2025","target":"windows-x86_64"},{"runner":"ubuntu-22.04","target":"linux-x86_64"},{"runner":"ubuntu-24.04","target":"linux-x86_64"},{"runner":"macos-15","target":"darwin-arm64"}]') }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 35
+    timeout-minutes: 120
     defaults:
       run:
         shell: pwsh
@@ -289,7 +294,7 @@ jobs:
           if [[ "$(. /etc/os-release && echo "$VERSION_ID")" == "22.04" ]]; then
             libs=(libfuse2 libgtk-3-0 libasound2)
           fi
-          sudo apt-get install -y xvfb xauth weston libnss3 fonts-noto-cjk poppler-utils "${libs[@]}"
+          sudo apt-get install -y xvfb xauth weston libnss3 fonts-noto-cjk poppler-utils libsecret-tools gnome-keyring "${libs[@]}"
       - name: Prepare the pinned Agent and service dependencies
         working-directory: agent
         env:
@@ -314,6 +319,8 @@ jobs:
           MISAKA_HOME: ${{ runner.temp }}/misaka-test
           MISAKA_OFFLINE: "1"
         run: |
+          uv run --frozen --group dev --extra serve python scripts/check_desktop_actions.py --check
+          if ($LASTEXITCODE) { throw "Action registration drift" }
           uv run --frozen --group dev --extra serve python -m pytest -q --tb=short tests/serve tests/test_release_packaging.py tests/test_native_research_delivery.py tests/test_context_tool_replay.py tests/test_offline_token_count.py tests/test_project_lcm.py::test_core_matches_namespace_import_seams_and_documented_fixes
       - name: Install frozen web dependencies
         working-directory: gui

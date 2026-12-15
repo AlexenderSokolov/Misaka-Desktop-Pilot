@@ -1,3 +1,4 @@
+import { tr } from './locale'
 import React, { Fragment } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -20,8 +21,13 @@ function References({ children: nodes }: { children: React.ReactNode }) {
           typeof p === 'string' ? (
             <Fragment key={i}>{p}</Fragment>
           ) : (
-            <button key={i} className="reference" title="查看原文" onClick={() => onRead?.(p.source, p.page)}>
-              材料 {sources.indexOf(p.source) + 1} · 第 {p.page} 页
+            <button
+              key={i}
+              className="reference"
+              title={tr('查看原文')}
+              onClick={() => onRead?.(p.source, p.page)}
+            >
+              {tr('材料')} {sources.indexOf(p.source) + 1} · 第 {p.page} {tr('页')}
             </button>
           ),
         ),

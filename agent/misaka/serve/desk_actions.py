@@ -1,29 +1,24 @@
 """Validation and deterministic mutations for the local desk. No model or tools."""
 from __future__ import annotations
 
-from itertools import pairwise
-
 from starlette.exceptions import HTTPException
 
 from misaka.core.research import desk as research
-from misaka.serve import desk_manuscript
+from misaka.core.research import desk_scope
+from misaka.serve import desk_manuscript, market
 from misaka.serve import desk_store as store
 from misaka.serve.desk_commands import Note, Plan, Revision
+from misaka.serve.preferences import enforce_research
 
 
 def plan_run(root, wid, state, data: Plan):
-    if not data.practice:
-        store.require_shareable(state, [data.sourceId])
-    _, source = store.material(root, wid, data.sourceId)
-    if not data.question.strip() or not 1 <= data.first <= data.last <= source.pages:
-        raise HTTPException(400, "请检查问题和授权页码。")
-    spans = [s.model_dump() for s in data.ranges] if data.ranges else None
-    if spans and (spans[0]["first"] != data.first or spans[-1]["last"] != data.last
-                  or any(x["first"] > x["last"] for x in spans)
-                  or any(a["last"] >= b["first"] for a, b in pairwise(spans))):
-        raise HTTPException(400, "请按顺序填写互不重叠的授权页段，核对起止页。")
-    if (sum(s["last"] - s["first"] + 1 for s in spans) if spans else data.last - data.first + 1) > 500:
-        raise HTTPException(400, "单次试用至多 500 页，请缩小选段。")
+    old = store.find(state["runs"], data.replacesRunId) if data.replacesRunId else None
+    if old and old["status"] != "planned":
+        raise HTTPException(409, "只能修改仍待批准的计划，请刷新后核对状态。")
+    if not data.question.strip():
+        raise HTTPException(400, "请填写研究问题。")
+    grants = store.freeze_materials(root, wid, state, data)
+    primary = grants[0]
     if data.independent and (not data.members or not data.topic.strip()):
         raise HTTPException(400, "独立初读需要指定成员和中性主题。")
     if len(set(data.members)) != len(data.members) or "总管" in data.members:
@@ -33,14 +28,14 @@ def plan_run(root, wid, state, data: Plan):
     if data.twoReaders and (not data.independent or len(data.members) < 2 + int(data.mode == "deep")):
         raise HTTPException(400, "双人初读需要两位独立成员，深度研究另需一位复核人。")
     stages = research.stages(data.mode, data.members, data.independent, data.twoReaders)
-    if not data.practice and data.planVersion and data.independent:
+    if not data.practice and (data.planVersion or data.materials) and data.independent:
         stages = [entry for stage in stages for entry in (
             [{"kind": "select", "by": stage["by"], "label": "独立选择材料"}, stage]
             if stage["kind"] == "cold" else [stage])]
     if not data.practice and len(data.question.strip()) < 2:
         raise HTTPException(400, "请补充研究问题。")
     if data.practice:
-        if data.sourceId != state["sampleId"] or data.limit != 0 or data.model != "演示":
+        if len(grants) != 1 or data.sourceId != state["sampleId"] or data.limit != 0 or data.model != "演示":
             raise HTTPException(400, "只有内置样例可以使用免费演示。")
         models = dict.fromkeys(data.members, "演示")
     else:
@@ -50,21 +45,42 @@ def plan_run(root, wid, state, data: Plan):
     if data.differentModels and (not data.twoReaders or
             models.get(data.members[0]) == models.get(data.members[1])):
         raise HTTPException(409, "计划要求两位初读成员使用不同的模型，请核对分工。")
-    allowed = set(store.page_numbers(data.model_dump()))
     run = {
         "id": store.token() if data.practice else "r_" + store.token(),
-        "planVersion": 1, "ranges": spans, "inquiries": [],
-        "printedPages": {str(n): label for n, label in source.labels.items() if n in allowed},
-        "driver": "practice" if data.practice else "scoped", "canClose": False, "sourceId": source.id, "sourceVersion": source.digest,
+        "allowSupplement": data.allowSupplement,
+        "workspaceId": wid, "planVersion": old.get("planVersion", 1) + 1 if old else 1, "inquiries": [],
+        "materials": grants, "ranges": primary["ranges"], "printedPages": primary["printedPages"],
+        "driver": "practice" if data.practice else "scoped", "canClose": False,
+        "sourceId": data.sourceId, "sourceVersion": primary["sourceVersion"],
         "question": data.question, "topic": data.topic, "first": data.first, "last": data.last,
         "model": data.model, "mode": data.mode, "limits": research.effective_limits(data.mode),
         "practice": data.practice, "members": data.members, "memberModels": models,
-        "independent": data.independent, "chosen": store.freeze(state, data, source),
+        "independent": data.independent, "chosen": store.freeze(state, data, grants),
         "twoReaders": data.twoReaders, "differentModels": data.differentModels,
         "limit": data.limit, "used": 0, "status": "planned", "phase": "等待作者批准", "error": "",
         "stages": stages, "findings": [], "issues": [], "pending": [], "sources": [],
         "versions": [], "adopted": None, "receipts": [], "_sealed": [],
     }
+    if data.derivedFrom:
+        parent = store.find(state["runs"], data.derivedFrom)
+        if (parent["status"] not in ("done","limited") or parent["practice"] or data.practice
+                or not parent.get("versions")):
+            raise HTTPException(409, "来源研究不可用，请重新选择。")
+        run["derivedFrom"] = parent["id"]
+    if data.outputLanguage and not data.practice:
+        run["outputLanguage"] = data.outputLanguage
+    if not data.practice:
+        run["generationSettings"] = data.generationSettings.model_dump(exclude_unset=True) if data.generationSettings else {}
+        run["rolesGeneration"] = {key: value.model_dump(exclude_unset=True)
+                                  for key, value in data.rolesGeneration.items()}
+        if data._resolved:
+            run["generationResolved"] = data._resolved
+    enforce_research(wid, run)
+    market.attach(root, wid, run, data.method)
+    if old:
+        run["replacesRunId"] = old["id"]
+        control(root, wid, old, "revoke")
+        old.update(phase="计划已被新版替代", replacedBy=run["id"])
     state["runs"].insert(0, run)
     return run
 
@@ -93,7 +109,10 @@ def revision(root, wid, state, run, data: Revision):
 
 def inquire(state, data):
     run = store.find(state["runs"], data.runId)
-    if data.page not in store.page_numbers(run):
+    grants = desk_scope.materials(run)
+    sid = data.sourceId or (run["sourceId"] if len(grants) == 1 else None)
+    grant = next((g for g in grants if g["sourceId"] == sid), None)
+    if not grant or data.page not in store.page_numbers(grant):
         raise HTTPException(403, "追问出处必须在批准范围内。")
     if (run["practice"] or run["status"] not in ("planned", "running", "stopped", "interrupted")
             or not data.question.strip() or len(run.get("inquiries", [])) >= 12):
@@ -104,7 +123,7 @@ def inquire(state, data):
         raise HTTPException(409, "收件人没有待开始的普通步骤。独立初读期间请改为询问总管。")
     run.setdefault("inquiries", []).append({
         "id": store.token(), "by": data.by, "page": data.page, "question": data.question.strip(),
-        "status": "queued",
+        "sourceId": sid, "sourceNumber": grant.get("number", 1), "status": "queued",
     })
 
 
@@ -116,12 +135,27 @@ def save_note(root, wid, state, data: Note):
 def privacy(root, wid, state, data):
     store.material(root, wid, data.sourceId)
     blocked = set(state.get("localOnly", []))
+    parents = state.get("layerParents", {})
     if data.localOnly:
-        blocked.add(data.sourceId)
+        affected = {data.sourceId}
+        # A later edition may reproduce any original page. Revoke every descendant too.
+        changed = True
+        while changed:
+            children = {sid for sid, parent in parents.items() if parent in affected} - affected
+            affected.update(children)
+            changed = bool(children)
+        blocked.update(affected)
+        # A subsequent opt-in must not revive a reading preview issued before this withdrawal.
+        revisions = state.setdefault("readingRevocations", {})
+        for sid in affected:
+            revisions[sid] = revisions.get(sid, 0) + 1
         for run in state["runs"]:
-            if run["sourceId"] == data.sourceId and not run["practice"] and run["status"] != "revoked":
-                control(root, wid, run, "revoke")
+            if (not run["practice"] and run["status"] != "revoked"
+                    and any(g["sourceId"] in affected for g in desk_scope.materials(run))):
+                revoke_chain(root, wid, state, run["id"])
     else:
+        if parents.get(data.sourceId) in blocked:
+            raise HTTPException(403, "原版仍限本机阅读，请先核对原版权限。")
         blocked.discard(data.sourceId)
     state["localOnly"] = sorted(blocked)
 
@@ -136,6 +170,8 @@ def revoke_chain(root, wid, state, rid):
 
 
 def control(root, wid, run, action):
+    if action == "close" and (run.get("toolRequest") or run.get("extension")):
+        raise HTTPException(409, "请先处理待决定的工作。")
     if action == "close":
         if run["status"] not in ("stopped", "interrupted") or not run["_sealed"]:
             raise HTTPException(409, "目前没有可提前交付的已完成步骤。")
@@ -163,6 +199,10 @@ def control(root, wid, run, action):
         ]
         if draft := run.pop("draft", None):
             run["archivedDraft"] = {k: draft[k] for k in ("version", "body", "review") if k in draft}
+        for key in ("toolRequest", "_operation", "_toolResults", "extension", "extensions"):
+            run.pop(key, None)
+        for stage in run.get("stages", []):
+            stage.pop("extra", None)
         run.update(proposals=[], inquiries=[], canClose=False, printedPages={}, memberQuestions=[])
         run.update(status="revoked", phase="本次材料授权已撤销", chosen=[], _sealed=[], findings=[],
                    issues=[], versions=[], sources=[], pending=[], error="", _owner=None, _attempt=None)
@@ -173,6 +213,10 @@ def control(root, wid, run, action):
         store.settle_unknown(run)
         run.update(status="stopped", phase="已停止", _owner=None, _attempt=None)
         return
+    if run.get("extension"):
+        raise HTTPException(409,"请先决定是否接受补充取证。")
+    if run.get("toolRequest"):
+        raise HTTPException(409, "请先处理工具请求。")
     allowed = ("planned",) if action == "approve" else ("stopped", "interrupted")
     if run["status"] not in allowed:
         raise HTTPException(409, "计划状态已变，请核对后再操作。")

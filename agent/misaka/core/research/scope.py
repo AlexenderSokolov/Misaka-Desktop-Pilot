@@ -79,11 +79,10 @@ class StudyCall:
         root = runs.root(con, self.run_id)
         if not root:
             return False
-        if not self.auxiliary and self.node == root["id"]:
-            # With a single authorized turn, the plan itself is the deliverable.
-            # A helper or subordinate may never consume this reservation.
-            if self.phase in {"synthesis", "revision"} or (cap == 1 and self.phase == "plan"):
-                return False
+        # Reserve the last call for the root writer. A single-call plan is its own deliverable.
+        if (not self.auxiliary and self.node == root["id"] and
+                (self.phase in {"synthesis", "revision"} or (cap == 1 and self.phase == "plan"))):
+            return False
         return not con.execute(
             "SELECT 1 FROM research_artifacts WHERE run_id=? AND branch_id=? AND kind='synthesis' LIMIT 1",
             (self.run_id, root["id"])).fetchone()
@@ -100,6 +99,17 @@ class StudyCall:
             if not row or row[3] != "active" or row[4]:
                 raise RuntimeError("Managed research is no longer active.")
             saved, models, limits = row[:3]
+            if os.environ.get("MISAKA_DESKTOP_SERVICE") == "1":
+                from misaka.serve.preferences import enforce_research
+                project = con.execute("SELECT workspace_id,root,sources FROM desktop_studies WHERE run_id=?",
+                                      (self.run_id,)).fetchone()
+                enforce_research(project[0], {"limit": saved})
+                if authorized := json.loads(project[2]):
+                    from misaka.serve import desk_store, workspaces
+                    base = Path(project[1])
+                    workspaces.selected(base, project[0], authorized)
+                    with desk_store.transaction(base, project[0]) as (_, record):
+                        desk_store.require_shareable(record, authorized)
             if saved is None:
                 if "mode" in json.loads(limits):
                     raise RuntimeError("Missing managed research call_cap.")

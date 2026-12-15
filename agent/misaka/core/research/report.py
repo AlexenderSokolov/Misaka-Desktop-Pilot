@@ -306,6 +306,8 @@ def _stage(con, run, cfg, worker, prompt, *, key, model, reply, extra_tools=(), 
                                 edit_base=edit_base)
 
     def save_cut(text):
+        if model is adjudication.IndexedRepair:
+            return False
         with runs.owned_txn(con, run):
             return draft.save_cut(text, proposer=runs._proposer(run["root_session"], None))
 
@@ -646,19 +648,31 @@ def _candidate(con, run, cfg, worker, draft, review, target, check_active, *,
     extra = {"errors": errors[:40], "review": review, "evidence": _context(evidence),
              "prior_changes": prior.get("changes", [])}
     question = run["question"]
-    prompt = (instruction + "\n" + adjudication.GUIDE
+    # Missing review answers usually need no rewrite. Preserve the full base
+    # in the edit tool and avoid resending it for every incremental reply.
+    indexed = (attempt and len(body) > 16000 and errors
+               and all(e["code"] == "unanswered_review" for e in errors)
+               and all(len(line) < 4050 for line in body.splitlines()))
+    if indexed:
+        # Old clients may have started a versioned edit before the upgrade.
+        scope = key + ":" + drafts.digest(json.dumps(target, sort_keys=True))
+        indexed = not drafts.Draft(con, run["id"], runs.root(con, run["id"])["id"], scope).entries()
+    guide = adjudication.INDEX_GUIDE if indexed else adjudication.GUIDE
+    prompt = (instruction + "\n" + guide
               + f"\nSubmit using {REPORT_TOOL}. Supply the requested decisions and relevant changes "
               "relative to the first draft with the last piece. "
               "The following version is your edit base.\n"
               f"base_sha256={drafts.digest(body)}\n# Research question\n{question}\n"
-              + prompt_guard.untrusted("report-draft", body)
+              + (prompt_guard.untrusted("report-line-index", adjudication.line_index(body)) if indexed else
+                 prompt_guard.untrusted("report-draft", body))
               + "\n" + prompt_guard.untrusted("review-and-checks", json.dumps(extra, ensure_ascii=False))
               + f"\nOriginal draft at {draft['path']}. " + planner.navigation(run["id"]))
     if not attempt:
         prompt += planner.evidence_block(con, run)
     if not modes.is_standard(run) and not attempt:
         prompt += _common(con, run, index_run(con, run))
-    return _stage(con, run, cfg, worker, prompt, key=key, model=adjudication.CandidateText,
+    return _stage(con, run, cfg, worker, prompt, key=key,
+                  model=adjudication.IndexedRepair if indexed else adjudication.CandidateText,
                   edit_base=body, check_active=check_active, target=target,
                   reply=lambda _payload: "Saved the candidate for evidence checks.")
 

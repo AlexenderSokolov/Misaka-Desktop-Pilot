@@ -8,7 +8,7 @@ files:
   - build/brand-icon.png
   - build/migrate-profile.py
   - package.json
-electronLanguages: [zh-CN, zh-TW, en-US]
+electronLanguages: [zh-CN, zh-TW, en-US, ja]
 electronFuses:
   runAsNode: false
   enableCookieEncryption: true

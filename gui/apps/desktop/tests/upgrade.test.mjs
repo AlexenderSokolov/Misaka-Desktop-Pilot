@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { migrateProfile, openVersion } from "../dist/upgrade.js";
+import { backupProfile, latestSnapshot, migrateProfile, openVersion } from "../dist/upgrade.js";
 import { childEnvironment } from "../dist/service-process.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -30,6 +30,40 @@ function profileFixture(t) {
   return { root, home, save, load, handlers, current, next };
 }
 
+test("a manual backup can restore the same build without restoring old credentials", async t => {
+  const {home, next, handlers, save, load, root} = profileFixture(t);
+  await openVersion(home, next, handlers);
+  const credentials = join(home, "credentials");
+  mkdirSync(credentials);
+  save(credentials, "old fixture");
+  writeFileSync(join(home, ".env"), "old fixture");
+  const member = join(home, "profiles/sisters/10032/credentials");
+  mkdirSync(member, {recursive:true});
+  save(member, "member old");
+  assert.equal(latestSnapshot(home), undefined);
+  const backup = await backupProfile(home, handlers.migrate);
+  assert.equal(latestSnapshot(home), backup);
+  assert.equal(existsSync(join(root, "manual-backups", backup, "credentials")),false);
+  assert.equal(existsSync(join(root, "manual-backups", backup, ".env")),false);
+  assert.equal(existsSync(join(root, "manual-backups", backup, "profiles/sisters/10032/credentials")),false);
+  save(home, "新稿");
+  save(credentials, "changed fixture");
+  writeFileSync(join(home, ".env"), "changed fixture");
+  save(member, "member changed");
+  await assert.rejects(openVersion(home, next, handlers, "../" + backup));
+  await assert.rejects(openVersion(home, next, handlers, backup));
+  assert.equal(load(home), "新稿");
+  const confirmRestore = async () => true;
+  await assert.rejects(openVersion(home, next, {...handlers, confirmRestore,
+    async start() { throw new Error("simulated failed restore"); }}, backup));
+  assert.equal(load(home), "新稿");
+  assert.equal(await openVersion(home,next,{...handlers,confirmRestore},backup), "原稿");
+  assert.equal(load(credentials), "changed fixture");
+  assert.equal(readFileSync(join(home,".env"),"utf8"), "changed fixture");
+  assert.equal(load(member), "member changed");
+  assert.equal(latestSnapshot(home), backup);
+});
+
 test("failed migration or startup restores the prior profile without writing to it", async t => {
   const { home, save, load, handlers, current, next } = profileFixture(t);
   assert.equal(await openVersion(home, current, handlers), "原稿");
@@ -52,12 +86,15 @@ test("an explicit rollback pairs an older build with its own data and retains ne
   const { home, save, load, handlers, current, next } = profileFixture(t);
   await openVersion(home, current, handlers);
   save(home, "正式原稿");
+  mkdirSync(join(home, "credentials"));
+  writeFileSync(join(home, "credentials", "test.txt"), "old profile only");
   await openVersion(home, next, handlers);
   save(home, "新版草稿");
   await assert.rejects(openVersion(home, current, handlers));
   assert.equal(load(home), "新版草稿");
   const restoring = { ...handlers, async confirmRestore() { return true; } };
   assert.equal(await openVersion(home, current, restoring), "正式原稿");
+  assert.equal(existsSync(join(home, "credentials", "test.txt")), false);
   assert.equal(await openVersion(home, next, restoring), "新版草稿");
 });
 
@@ -113,6 +150,16 @@ with workspaces.catalog(root) as db:
     assert db.execute("SELECT identity FROM projects WHERE id='other'").fetchone()[0] == "unchanged"
     print(db.execute("SELECT status FROM markers").fetchone()[0])
 `), "unknown");
+  const snapshot = await backupProfile(home, ops.migrate);
+  await openVersion(home, next, {...ops, confirmRestore: async () => true}, snapshot);
+  assert.equal(run(`
+from misaka.config import home
+from misaka.serve import preferences, workspaces
+root = home.path("desktop")
+assert workspaces.workspace_path(root, "id").name == "中文项目"
+assert preferences.effective("id").localOnly
+print(preferences.effective("id").openLast)
+`), "False");
   const catalog = join(home, "state/desktop/workspaces.db");
   writeFileSync(catalog, "broken");
   await assert.rejects(openVersion(home, "c".repeat(64), ops), /migration/);
@@ -121,9 +168,11 @@ with workspaces.catalog(root) as db:
 
 test("installer stages a distinct version and requires a successful health check before activation", () => {
   assert.match(installer, /RequestExecutionLevel user/);
-  assert.match(installer, /\$LOCALAPPDATA\\Programs\\Misaka\\\$\{SLOT\}/);
+  assert.match(installer, /InstallDir "\$LOCALAPPDATA\\Programs\\Misaka"/);
+  assert.ok(installer.includes('StrCpy $SlotPath "$Base\\${SLOT}"'));
+  assert.ok(installer.includes('GetTempFileName $Stage "$Base"'));
   const probe = installer.indexOf("--misaka-verify-install");
-  const activate = installer.indexOf('Rename "$INSTDIR" "${LOCATION}"');
+  const activate = installer.indexOf('Rename "$Stage" "$SlotPath"');
   assert.ok(activate > probe && activate < installer.indexOf("CreateShortCut"));
   const firstLink = installer.indexOf("CreateShortCut");
   const register = installer.indexOf("WriteRegStr");
@@ -140,7 +189,19 @@ test("installer stages a distinct version and requires a successful health check
 
 test("uninstaller removes app files only and leaves profiles and user projects alone", () => {
   const uninstall = installer.split('Section "Uninstall"')[1];
-  assert.match(uninstall, /RMDir \/r "\$INSTDIR"/);
+  assert.match(uninstall, /!include "\$\{OWNED_FILES\}"/);
+  assert.match(uninstall, /RMDir "\$INSTDIR"/);
+  assert.match(installer,/ReadRegStr \$0 HKCU "\$\{UNINSTALL_KEY\}" "InstallLocation"/);
   assert.doesNotMatch(uninstall, /APPDATA|MISAKA_HOME|PROFILE|DOCUMENTS|\.misaka/i);
-  assert.equal(uninstall.match(/RMDir \/r/g)?.length, 1);
+  assert.doesNotMatch(uninstall, /RMDir \/r|\$Base\\/i);
 });
+
+test("a partial activation restores prior launchers and unfinished removal preserves registration",()=>{
+  const uninstall=installer.split('Section "Uninstall"')[1]
+  assert.ok(uninstall.indexOf("!include") < uninstall.indexOf("DeleteRegKey"))
+  assert.match(uninstall.slice(0,uninstall.indexOf("DeleteRegKey")),/StrCmp \$RemovalFailed .* incomplete/)
+  assert.match(uninstall,/incomplete:[\s\S]*SetErrorLevel 51[\s\S]*Abort/)
+  assert.match(installer,/CreateShortCut [^\n]+\n  IfErrors linkFailed/)
+  assert.match(installer,/WriteRegStr HKCU [^\n]+ "Current" [^\n]+\n  IfErrors registryFailed/)
+  assert.match(installer,/linkFailed:[\s\S]*Rename .*previous-menu.*Misaka\.lnk/)
+})

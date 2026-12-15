@@ -162,12 +162,15 @@ def test_frozen_draft_stall_and_reopened_sections(tmp_path, monkeypatch):
             if action := guard.observe(turn):
                 actions.append([index, action])
         assert (total_lines, repeated) == (reference["lines"], reference["repeated"]) == (14908, 13139)
-        # The old trace carried a bash overlap streak into a new document at
-        # turn 67. Starting that document fresh removes its hint at turn 70.
-        assert actions == [a for a in reference["proposed_actions"] if a != [70, "save"]]
+        # Keep the old cost boundary as a control. The new guard can stop early
+        # only after publication of multiple overflow recovery checkpoints.
+        assert reference["proposed_actions"][-1] == [194, "pause"]
+        assert sum(r["tokens"]["total"] for r in rows[:194]) == reference["through_pause"] == 16984287
+        assert actions == [[19, "save"], [38, "save"], [43, "save"], [57, "save"],
+                           [92, "save"], [95, "pause"]]
         pause = actions[-1][0]
-        assert (pause, guard.replayed, guard.recoveries) == (194, 20, 8)
-        assert sum(r["tokens"]["total"] for r in rows[:pause]) == reference["through_pause"] == 16984287
+        assert (pause, guard.replayed, guard.recoveries) == (95, 6, 3)
+        assert sum(r["tokens"]["total"] for r in rows[:pause]) == 8310799
         _verify_sections(folder, sections)
         print(f"J11 offline: {len(ids)} requests, {len(turns)} completed turns, {len(checkpoints)} recoveries, "
               f"{repeated}/{total_lines} long rows repeated, first save hint {actions[0][0]}, pause {pause}, "

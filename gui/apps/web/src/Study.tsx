@@ -1,3 +1,4 @@
+import { tr } from './locale'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -178,7 +179,7 @@ export function StudyPage({
               <div className="node-detail">
                 {n.parents.length > 0 && (
                   <small>
-                    前置节点{' '}
+                    {tr('前置节点')}{' '}
                     {n.parents.map((p) => run.nodes.find((a) => a.id === p)?.question || '未命名').join('、')}
                   </small>
                 )}
@@ -191,7 +192,7 @@ export function StudyPage({
                     <ResearchStatusBadge status={c.status} />
                     {(c.attempts?.length || 0) > 1 && (
                       <details>
-                        <summary>历史</summary>
+                        <summary>{tr('历史')}</summary>
                         {c.attempts!.map((a) => (
                           <p key={a.generation}>
                             第 {a.attempt} 次 · {assignment(a.assignee)}{' '}
@@ -226,8 +227,8 @@ export function StudyPage({
       {outline &&
         !!run.nodes?.length &&
         createPortal(
-          <section className="study-map" aria-label="研究分工">
-            <h3>研究分工</h3>
+          <section className="study-map" aria-label={tr('研究分工')}>
+            <h3>{tr('研究分工')}</h3>
             {run.nodes.map((node, i) => (
               <div key={node.id} style={{ paddingLeft: Math.min(node.depth, 3) * 8 }}>
                 <button
@@ -260,7 +261,7 @@ export function StudyPage({
       <article className={multi ? 'tile analysis prose' : 'prose'}>
         <div className="section-kicker">
           <Workflow size={16} />
-          深入研究 <ResearchStatusBadge status={run.status} />
+          {tr('深入研究')} <ResearchStatusBadge status={run.status} />
         </div>
         <h1>{run.question}</h1>
         <div className="row controls">
@@ -277,16 +278,20 @@ export function StudyPage({
           {allowed.includes('resume') && !run.questions?.length && (
             <button disabled={busy} className="secondary" onClick={() => void act('resume')}>
               <Play />
-              继续研究
+              {tr('继续研究')}
             </button>
           )}
           {allowed.includes('export') && (
             <button className="secondary" disabled={busy} onClick={() => void download()}>
               <Download />
-              导出报告
+              {tr('导出报告')}
             </button>
           )}
-          {run.budget && <small className="usage">已用 {run.budget.used.toLocaleString()} tokens</small>}
+          {run.budget && (
+            <small className="usage">
+              {tr('已用')} {run.budget.used.toLocaleString()} tokens
+            </small>
+          )}
         </div>
         {pending && (
           <div className="ask">
@@ -300,24 +305,28 @@ export function StudyPage({
                 void refresh(path)
               }}
             >
-              我已核对
+              {tr('我已核对')}
             </button>
           </div>
         )}
         <Alert text={run.error || ''} />
         {run.questions?.length > 0 && (
           <div className="ask">
-            <h3>待补充信息</h3>
+            <h3>{tr('待补充信息')}</h3>
             {run.questions.map((q) => (
               <p key={q}>{q}</p>
             ))}
-            <textarea placeholder="补充你的说明" value={question} onChange={(e) => answer(e.target.value)} />
+            <textarea
+              placeholder={tr('补充你的说明')}
+              value={question}
+              onChange={(e) => answer(e.target.value)}
+            />
             <button
               className="primary"
               disabled={busy || !question.trim() || !allowed.includes('resume')}
               onClick={() => void act('resume', undefined, question)}
             >
-              提交并继续
+              {tr('提交并继续')}
             </button>
           </div>
         )}
@@ -331,7 +340,7 @@ export function StudyPage({
             <RichText text={r.summary} />
             {r.details && (
               <details>
-                <summary>查看完整内容</summary>
+                <summary>{tr('查看完整内容')}</summary>
                 <RichText text={r.details} />
               </details>
             )}
@@ -346,10 +355,10 @@ export function StudyPage({
                 <textarea name="text" required placeholder="写下需要修改的地方" />
                 <div className="foot">
                   <button type="button" className="secondary" onClick={() => rev('')}>
-                    返回
+                    {tr('返回')}
                   </button>
                   <button className="primary" disabled={busy}>
-                    发送修改意见
+                    {tr('发送修改意见')}
                   </button>
                 </div>
               </form>
@@ -362,7 +371,7 @@ export function StudyPage({
                 )}
                 {r.kind !== 'consent' && allowed.includes('revise') && (
                   <button className="secondary" onClick={() => rev(r.toolCallId)} disabled={busy}>
-                    提出修改
+                    {tr('提出修改')}
                   </button>
                 )}
                 {allowed.includes('approve') && (
@@ -372,7 +381,7 @@ export function StudyPage({
                     onClick={() => void act('approve', r)}
                   >
                     <Check />
-                    同意并继续
+                    {tr('同意并继续')}
                   </button>
                 )}
               </div>
@@ -382,7 +391,7 @@ export function StudyPage({
         {!multi && progress}
         {run.report && (
           <>
-            <h2>研究报告</h2>
+            <h2>{tr('研究报告')}</h2>
             <RichText text={run.report} sources={run.sourceIds} onRead={read} />
           </>
         )}

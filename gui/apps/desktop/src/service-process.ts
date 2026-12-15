@@ -36,13 +36,23 @@ export function childEnvironment(bundle: VerifiedBundle, home: string, source = 
   }
   // The local service resolves this reference only for its configured Step
   // gateway. Never expose the parent's environment through preload or IPC.
+  if (source.MISAKA_OFFLINE === "1") env.MISAKA_OFFLINE = "1";
   if (probe) Object.assign(env, {
     MISAKA_OFFLINE: "1", HOME: home, USERPROFILE: home, APPDATA: join(home, "Roaming"),
     LOCALAPPDATA: join(home, "Local"), XDG_CONFIG_HOME: join(home, "config"), XDG_CACHE_HOME: join(home, "cache")
   });
   else if (source.STEP_5_API) env.STEP_5_API = source.STEP_5_API;
   const windowsHost = (bundle.platform ?? process.platform) === "win32";
-  if (windowsHost) env.MISAKA_DESKTOP_SERVICE = "1";
+  if (windowsHost) {
+    env.MISAKA_DESKTOP_SERVICE = "1";
+    if (source.ProgramFiles) env.ProgramFiles = source.ProgramFiles;
+  }
+  // A package uses the desktop's Secret Service, never the build or migration probe.
+  if (!probe && (bundle.platform ?? process.platform) === "linux") {
+    if (source.XDG_RUNTIME_DIR?.startsWith("/")) env.XDG_RUNTIME_DIR = source.XDG_RUNTIME_DIR;
+    if (/^unix:(path=\/|abstract=)[^;\r\n]+$/.test(source.DBUS_SESSION_BUS_ADDRESS ?? ""))
+      env.DBUS_SESSION_BUS_ADDRESS = source.DBUS_SESSION_BUS_ADDRESS;
+  }
   if (bundle.runtime) {
     const prefix = join(bundle.runtime, "opt", "conda");
     const git = windowsHost ? join(prefix, "Library", "ucrt64") : prefix;

@@ -852,6 +852,7 @@ def _createClient(
         apiKey=apiKey,
         baseURL=model.baseUrl,
         defaultHeaders=headers,
+        **({"managed": True} if model.provider.startswith("desktop-") else {}),
     )
 
 

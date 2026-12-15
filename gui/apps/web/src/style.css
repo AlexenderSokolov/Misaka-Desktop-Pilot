@@ -200,7 +200,7 @@ button[aria-expanded='true'].menutext {
 .app {
   display: grid;
   grid-template-columns: 282px minmax(0, 1fr);
-  grid-template-rows: 38px minmax(0, 1fr);
+  grid-template-rows: var(--title-height) minmax(0, 1fr);
   height: 100dvh;
   background: var(--surface-0);
 }
@@ -955,7 +955,7 @@ dialog {
   .nav-open .side {
     display: flex;
     position: fixed;
-    top: 38px;
+    top: var(--title-height);
     bottom: 0;
     left: 0;
     width: min(282px, 85vw);
@@ -966,7 +966,7 @@ dialog {
   .nav-open .shade {
     display: block;
     position: fixed;
-    inset: 38px 0 0;
+    inset: var(--title-height) 0 0;
     background: #0005;
     z-index: 6;
   }

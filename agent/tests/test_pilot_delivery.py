@@ -75,6 +75,32 @@ def test_only_missing_review_replies_are_requested(lab, monkeypatch):
     assert meta["review_history"][1]["pending"] == []
 
 
+def test_long_candidate_reply_repair_uses_index_and_exact_base(lab, monkeypatch):
+    tid = review(lab, monkeypatch, 2)
+    text = ["The evidence remains inconclusive."] * 1000
+    text[327] = "A different interpretation must be considered."
+    original = "## Findings\n" + "\n".join(text) + "\n"
+    prompts = []
+
+    def write(prompt, send):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            send("candidate", markdown=original, resolutions=answers([1]))
+        else:
+            assert "Check item [2]" in prompt and "Check item [1]" not in prompt
+            assert "read_base_line" in prompt and "Findings" in prompt and len(prompt) < len(original) / 2
+            assert text[327] not in prompt
+            viewed = send("verify", read_base_line=329)
+            assert text[327] in viewed["content"][0]["text"]
+            with pytest.raises(ValueError):
+                send("unsafe", markdown="Only a fragment.\n")
+            send("reply", base_sha256=drafts.digest(original), edits=[], resolutions=answers([2]))
+        return None, "done", None
+
+    result = artifacts._adjudicate(lab, tid, write)
+    assert len(prompts) == 2 and result["content"].startswith(original)
+
+
 def test_limited_delivery_checks_output_and_keeps_receipts_without_claims(lab, monkeypatch):
     tid = review(lab, monkeypatch, 3)
     bad = "5.9% − 6.2% = +0.3 个百分点"

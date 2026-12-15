@@ -147,6 +147,9 @@ def _parser(extension_commands=None):
     us.add_argument("--limit", type=int, default=10, help="How many recent runs to list without --run (default: 10)")
 
     rs = sub.add_parser("research", help="Run the Research Workflow on a question")
+    rs.add_argument("--desk", action="store_true",
+                    help="Use this project's one-time desktop handoff, without loading CLI tools or credentials")
+    rs.add_argument("--stop", metavar="RUN_ID", help="With --desk, pause the selected study")
     rs.add_argument("goal", nargs="?", help="Research question, or verify RUN_ID [--json] for offline checks")
     rs.add_argument("verify_id", nargs="?", metavar="RUN_ID", help=argparse.SUPPRESS)
     rs.add_argument("--json", action="store_true", help="With verify, emit machine-readable findings")
@@ -1023,6 +1026,12 @@ def main(argv=None):
         from misaka.cli import serve
 
         return serve.run(_parser().parse_args(argv))
+    if argv[:1] == ["research"] and "--desk" in argv[1:end]:
+        from misaka.cli.project_link import run
+
+        return run(argv[1:])
+    if argv[:1] == ["research"] and any(arg.split("=", 1)[0] == "--stop" for arg in argv[1:end]):
+        sys.exit("--stop requires --desk")
     if argv[:1] == ["trace"]:
         from misaka.cli import trace
 

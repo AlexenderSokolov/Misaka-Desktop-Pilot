@@ -1,3 +1,4 @@
+import { tr, locale } from './locale'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
 import {
   ArrowLeft,
@@ -21,6 +22,7 @@ import {
   cache,
   err,
   paths,
+  modelLabel,
   stepProvider,
   stepIssue,
   url,
@@ -67,7 +69,7 @@ export function Dialog({
       <section>
         <div className="dialog-title">
           <h2>{title}</h2>
-          <button className="icon" aria-label="关闭" onClick={close}>
+          <button className="icon" aria-label={tr('关闭')} onClick={close}>
             <X />
           </button>
         </div>
@@ -83,17 +85,30 @@ export function Alert({ text }: { text: string }) {
     </p>
   ) : null
 }
-export function Settings({
-  setup: latest,
-  close,
-  notice,
-  onConnected,
-}: {
+type SettingsProps = {
   setup: Setup
   close: () => void
   notice: Notify
   onConnected: () => void
-}) {
+}
+
+export function Settings(props: SettingsProps) {
+  return (
+    <Dialog title={tr('模型设置')} close={props.close}>
+      <ModelPane {...props} />
+    </Dialog>
+  )
+}
+
+export function ModelPane({
+  setup: latest,
+  close,
+  notice,
+  onConnected,
+  secure = false,
+  registeredProvider,
+  onRefresh,
+}: SettingsProps & { secure?: boolean; registeredProvider?: string; onRefresh?: () => Promise<void> }) {
   const [setup, setSetup] = useState(latest)
   useEffect(() => setSetup(latest), [latest])
   const [choice, choose] = useState<{ id: string; model: string }>()
@@ -113,11 +128,14 @@ export function Settings({
   const provider = choice ? setup.providers.find((p) => p.id === choice.id) : initial
   const model = choice?.model ?? (setup.configured && active ? setup.model : (provider?.models[0] ?? ''))
   const isStep = provider?.id === stepProvider
-  const issue = isStep ? stepIssue(provider, model) : ''
+  const byPlan = provider?.id.startsWith('desktop-chatgpt-')
+  const [removing, remove] = useState<string>()
+  const issue = isStep ? stepIssue(provider, model, secure && !!key.trim()) : ''
   const ready =
     provider?.models.includes(model) && !issue && (isStep || provider.hasCredential || !!key.trim())
 
   function reset() {
+    remove(undefined)
     error('')
     check(false)
   }
@@ -127,22 +145,54 @@ export function Settings({
     visible(false)
     reset()
   }
+  useEffect(() => {
+    if (registeredProvider && latest.providers.some((p) => p.id === registeredProvider)) {
+      choose({
+        id: registeredProvider,
+        model: latest.providers.find((p) => p.id === registeredProvider)!.models[0],
+      })
+      setKey('')
+      reset()
+    }
+  }, [registeredProvider])
   function update(next: Setup) {
     if (!Array.isArray(next?.providers)) throw new Error('无法核对模型设置，请重新检查。')
     cache.setQueryData([paths.setup], next)
     setSetup(next)
   }
-  async function submit(action: 'inspect' | 'verify' | 'save') {
+  async function submit(action: 'inspect' | 'verify' | 'save' | 'remove') {
     if (busy) return
     setBusy(true)
     reset()
     try {
       if (action === 'inspect') {
         update(await api.get<Setup>(paths.setup))
+        await onRefresh?.()
+        return
+      }
+      if (action === 'remove' && secure && provider?.credentialRevision && !key.trim()) {
+        const remaining = await api.post<Setup>('/setup/remove', {
+          provider: provider.id,
+          credentialRevision: provider.credentialRevision,
+        })
+        update(remaining)
+        await onRefresh?.()
+        notice(
+          remaining.providers.find((p) => p.id === provider.id)?.hasCredential
+            ? '本机保存的密钥已移除。外部配置仍在生效。'
+            : '已移除本机保存的密钥。',
+        )
         return
       }
       if (!ready || !provider) return
-      const body = { provider: provider.id, model, ...(!isStep && key.trim() ? { apiKey: key.trim() } : {}) }
+      const body = {
+        provider: provider.id,
+        model,
+        expectedFingerprint: setup.modelCapabilities?.[provider.id + '/' + model]?.fingerprint,
+        ...(!byPlan && (secure || !isStep) && key.trim()
+          ? { apiKey: key.trim(), ...(secure ? { storage: 'system' } : {}) }
+          : {}),
+      }
       if (action === 'verify') {
         const result = await api.post<{ verified: boolean }>('/setup/model/verify', body)
         if (result.verified !== true) throw new Error('未收到验证成功的回执，请核对接入设置。')
@@ -152,6 +202,7 @@ export function Settings({
       const result = await api.post<Setup>('/setup/apply', body)
       setKey('')
       update(result)
+      await onRefresh?.()
       if (
         !result.configured ||
         result.provider !== provider.id ||
@@ -173,23 +224,29 @@ export function Settings({
     }
   }
   return (
-    <Dialog title="模型设置" close={close}>
+    <>
       <div className="service-current">
         <div className="row">
-          <span>当前默认</span>
-          <strong>{setup.configured ? setup.provider + '/' + setup.model : '未接入模型'}</strong>
+          <span>{tr('当前默认')}</span>
+          <strong>
+            {setup.configured ? modelLabel(setup, setup.provider + '/' + setup.model) : '未接入模型'}
+          </strong>
           <button className="text-btn" type="button" disabled={busy} onClick={() => void submit('inspect')}>
-            重新检查
+            {tr('重新检查')}
           </button>
         </div>
         {!setup.configured && <p className="explain">可先在本机阅读、检索和批注。</p>}
         {setup.configured && active?.baseUrl && active.id !== provider?.id && (
-          <p className="explain">当前网关　{active.baseUrl}</p>
+          <p className="explain">
+            {tr('当前网关')}　{active.baseUrl}
+          </p>
         )}
         {setup.configured && (setup.coordinatorModel || setup.sisters.length > 0) && (
           <details>
-            <summary>研究组的模型</summary>
-            <p>总管　{setup.coordinatorModel || '未报告'}</p>
+            <summary>{tr('研究组的模型')}</summary>
+            <p>
+              {tr('总管')}　{setup.coordinatorModel || '未报告'}
+            </p>
             {setup.sisters.map((sid) => (
               <p key={sid}>
                 {sid}　{setup.sisterModels?.[sid] || '未报告'}
@@ -207,9 +264,9 @@ export function Settings({
         <fieldset disabled={busy}>
           <div className="service-select">
             <label>
-              模型服务
+              {tr('模型服务')}
               <select
-                aria-label="模型服务"
+                aria-label={tr('模型服务')}
                 value={provider?.id ?? ''}
                 onChange={(e) => selectProvider(e.target.value)}
               >
@@ -221,9 +278,9 @@ export function Settings({
               </select>
             </label>
             <label>
-              模型
+              {tr('模型')}
               <select
-                aria-label="模型"
+                aria-label={tr('模型')}
                 value={model}
                 onChange={(e) => {
                   if (provider) choose({ id: provider.id, model: e.target.value })
@@ -247,44 +304,87 @@ export function Settings({
           )}
           {provider?.baseUrl && (
             <p className="explain">
-              接收网关　<bdi>{provider.baseUrl}</bdi>
+              {tr('接收网关')}　
+              <bdi>{setup.modelCapabilities?.[provider.id + '/' + model]?.endpoint || provider.baseUrl}</bdi>
             </p>
           )}
-          {isStep ? (
-            issue ? (
+          {isStep &&
+            (issue ? (
               <Alert text={issue} />
-            ) : (
+            ) : provider.credentialStorage === 'system' || key.trim() ? null : (
               <p className="positive">
                 <Check size={16} /> 已检测到 STEP_5_API，无需粘贴密钥。
               </p>
-            )
-          ) : (
-            provider && (
-              <label>
-                API 密钥
-                <div className="secret">
-                  <input
-                    type={show ? 'text' : 'password'}
-                    placeholder={provider.hasCredential ? '留空以沿用本机凭据' : '粘贴你的 API 密钥'}
-                    autoComplete="off"
-                    spellCheck="false"
-                    value={key}
-                    onChange={(e) => {
-                      setKey(e.target.value)
-                      reset()
-                    }}
-                  />
+            ))}
+          {byPlan && (
+            <p className="hint">
+              {locale() === 'ja'
+                ? '接続確認でプランまたはクレジットを消費します。出力上限は保証されません。API キーに自動切替しません。'
+                : locale() === 'en'
+                  ? 'Verification uses your plan or credits. No strict output limit or automatic API key fallback.'
+                  : 'ChatGPT 订阅或账户额度 · 验证会消耗用量。不能强制输出上限，不会自动改用 API 密钥。'}
+            </p>
+          )}
+          {!byPlan && (!isStep || secure) && provider && (
+            <label>
+              {tr('API 密钥')}
+              <div className="secret">
+                <input
+                  type={show ? 'text' : 'password'}
+                  placeholder={provider.hasCredential ? '留空以沿用本机凭据' : '粘贴你的 API 密钥'}
+                  autoComplete="off"
+                  spellCheck="false"
+                  value={key}
+                  onChange={(e) => {
+                    setKey(e.target.value)
+                    reset()
+                  }}
+                />
+                <button
+                  type="button"
+                  className="icon"
+                  onClick={() => visible(!show)}
+                  aria-label={show ? '隐藏密钥' : '显示密钥'}
+                >
+                  {show ? <EyeOff /> : <Eye />}
+                </button>
+              </div>
+            </label>
+          )}
+          {secure && provider && !byPlan && (
+            <div className="settings-key">
+              <p className="hint">
+                {provider.credentialStorage === 'system'
+                  ? '使用系统保护的本机凭据。'
+                  : provider.credentialStorage === 'external'
+                    ? '当前凭据来自外部配置。'
+                    : provider.credentialStorage === 'file'
+                      ? '当前沿用旧版配置。重新填写后由系统保护。'
+                      : '尚未保存本机密钥。'}{' '}
+                更换服务后需要单独验证。密钥不会随项目导出。
+              </p>
+              {provider.credentialRevision &&
+                !key.trim() &&
+                (removing === provider.credentialRevision ? (
+                  <div role="alert" className="settings-danger">
+                    <p>移除后所有使用此凭据的项目和成员将无法继续请求。已配置的环境变量仍可能生效。</p>
+                    <button type="button" className="secondary" onClick={() => remove(undefined)}>
+                      {tr('保留')}
+                    </button>
+                    <button type="button" className="text-btn" onClick={() => void submit('remove')}>
+                      {tr('确认移除')}
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    className="icon"
-                    onClick={() => visible(!show)}
-                    aria-label={show ? '隐藏密钥' : '显示密钥'}
+                    className="text-btn"
+                    onClick={() => remove(provider.credentialRevision!)}
                   >
-                    {show ? <EyeOff /> : <Eye />}
+                    {tr('移除本机密钥')}
                   </button>
-                </div>
-              </label>
-            )
+                ))}
+            </div>
           )}
           <p className="hint">
             保存会更改所有项目的默认模型，保留角色单独设置。重新检查和保存只在本机进行。
@@ -304,7 +404,7 @@ export function Settings({
               onClick={() => void submit('verify')}
             >
               <PlugZap />
-              验证连接
+              {tr('验证连接')}
             </button>
             <button className="primary" disabled={!ready}>
               {busy ? '处理中…' : '保存设置'}
@@ -312,7 +412,7 @@ export function Settings({
           </div>
         </fieldset>
       </form>
-    </Dialog>
+    </>
   )
 }
 export function ProjectDialog({ close, created }: { close: () => void; created: (w: Workspace) => void }) {
@@ -357,7 +457,7 @@ export function ProjectDialog({ close, created }: { close: () => void; created: 
         }}
       >
         <label>
-          项目名称
+          {tr('项目名称')}
           <input
             required
             value={name}
@@ -410,21 +510,21 @@ export function Library({
   const [q, set] = useState('')
   const visible = docs.filter((d) => d.name.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()))
   return (
-    <Dialog title="项目材料" close={close} wide>
+    <Dialog title={tr('项目材料')} close={close} wide>
       <div className="row">
         <div className="search">
           <Search />
           <input
             type="search"
-            placeholder="按文件名查找"
-            aria-label="查找材料"
+            placeholder={tr('按文件名查找')}
+            aria-label={tr('查找材料')}
             value={q}
             onChange={(e) => set(e.target.value)}
           />
         </div>
         <button className="secondary" onClick={upload} disabled={loading}>
           <UploadCloud />
-          导入材料
+          {tr('导入材料')}
         </button>
       </div>
       {!docs.length ? (
@@ -453,7 +553,7 @@ export function Library({
               </button>
               <button
                 className="icon"
-                title="查看原文"
+                title={tr('查看原文')}
                 aria-label={'预览 ' + d.name}
                 onClick={() => open(d.id, 1)}
               >
@@ -465,9 +565,11 @@ export function Library({
         </div>
       )}
       <div className="foot">
-        <span className="hint">已选 {selected.length} / 12 份</span>
+        <span className="hint">
+          {tr('已选')} {selected.length} / 12 份
+        </span>
         <button onClick={close} className="primary">
-          完成
+          {tr('完成')}
         </button>
       </div>
     </Dialog>
@@ -560,9 +662,9 @@ export function Reader({
     if (matches) mark.current?.scrollIntoView?.({ block: 'center' })
   }, [matches, anchor, text, fail])
   return (
-    <aside className="reader" aria-label="原文预览">
+    <aside className="reader" aria-label={tr('原文预览')}>
       <div className="reader-head">
-        <button ref={back} className="icon" title="返回" aria-label="关闭原文" onClick={close}>
+        <button ref={back} className="icon" title={tr('返回')} aria-label={tr('关闭原文')} onClick={close}>
           <ArrowLeft />
         </button>
         <strong>{title}</strong>
@@ -602,7 +704,7 @@ export function Reader({
         )}
       </div>
       <div className="page-nav">
-        <button aria-label="上一页" disabled={page <= 1} className="icon" onClick={() => go(page - 1)}>
+        <button aria-label={tr('上一页')} disabled={page <= 1} className="icon" onClick={() => go(page - 1)}>
           <ChevronLeft />
         </button>
         <label>
@@ -622,12 +724,21 @@ export function Reader({
               else e.target.value = String(page)
             }}
           />{' '}
-          / {pages} 页
+          / {pages} {tr('页')}
         </label>
-        <button aria-label="下一页" disabled={page >= pages} className="icon" onClick={() => go(page + 1)}>
+        <button
+          aria-label={tr('下一页')}
+          disabled={page >= pages}
+          className="icon"
+          onClick={() => go(page + 1)}
+        >
           <ChevronRight />
         </button>
-        {info.data?.printedPage && <small>印刷页码 {info.data.printedPage}</small>}
+        {info.data?.printedPage && (
+          <small>
+            {tr('印刷页码')} {info.data.printedPage}
+          </small>
+        )}
       </div>
     </aside>
   )
@@ -678,21 +789,21 @@ export function AskCard({ item, done, notice }: { item: Interaction; done: () =>
           ))}
           <input
             value={answers[q.question] || ''}
-            placeholder="填写回答"
+            placeholder={tr('填写回答')}
             onChange={(e) => set({ ...answers, [q.question]: e.target.value })}
           />
         </div>
       ))}
       <div className="foot">
         <button className="secondary" disabled={sending} onClick={() => void submit(true)}>
-          拒绝
+          {tr('拒绝')}
         </button>
         <button
           className="primary"
           disabled={sending || item.questions.some((q) => !answers[q.question]?.trim())}
           onClick={() => void submit(false)}
         >
-          提交回答
+          {tr('提交回答')}
         </button>
       </div>
     </div>

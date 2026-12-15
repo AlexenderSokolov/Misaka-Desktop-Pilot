@@ -231,6 +231,7 @@ class DraftReads:
         self.repeated_reads = 0
         self.replayed = 0
         self.recoveries = 0
+        self.pressure_hint = 0
         self.lines = set()
         self.documents = set()
 
@@ -316,6 +317,7 @@ class DraftReads:
             self.repeated_reads = 0
         if novel_source or not lines.issubset(self.lines):
             self.replayed = self.recoveries = 0
+            self.pressure_hint = 0
         elif len(lines) >= 24:
             self.replayed += 1
         if len(self.lines) + len(lines) > 32768 or len(self.documents) > 2048:
@@ -326,6 +328,15 @@ class DraftReads:
             return None
         if step == "pause" or (self.replayed >= 20 and self.recoveries >= 2):
             return "pause"
+        # Only an observed chain of overflow checkpoints can accelerate a pause.
+        # A narrow recheck or even one new signed cell must not trigger it.
+        if self.manager is not None and len(lines) >= 24 and self.replayed >= 3 and self.recoveries >= 2:
+            if not self.pressure_hint:
+                self.pressure_hint = self.replayed
+                return "save"
+            if self.replayed >= self.pressure_hint + 3 and self.recoveries >= 3:
+                return "pause"
+            return None
         if progress.last_lines >= 24:
             if progress.last_overlap * 10 < progress.last_lines * 9:
                 self.repeated_reads = 0

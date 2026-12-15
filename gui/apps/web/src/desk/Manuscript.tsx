@@ -1,29 +1,13 @@
-import { useState } from 'react'
+import { tr } from '../locale'
+import { ZoteroManuscript } from '../ToolBindings'
+import { useEffect, useState } from 'react'
 import { BookOpen, Check, Download, FilePenLine, Plus, Save } from 'lucide-react'
 import { RichText } from '../RichText'
 import { anchorOf, CheckForm, EvidenceList, IssueList } from './Evidence'
 import { Proposals } from './Proposals'
-import { relations, type Draft, type DeskRun } from './service'
+import { useCopies, useCopy, VersionChanges } from './Copies'
+import { grants, type Evidence, relations, type Draft, type DeskRun } from './service'
 import type { RunProps } from './RunPage'
-
-function VersionChanges({ before, after }: { before: string; after: string }) {
-  const left = before.split('\n'),
-    right = after.split('\n')
-  let start = 0,
-    tail = 0
-  while (start < left.length && left[start] === right[start]) start++
-  while (tail < Math.min(left.length, right.length) - start && left.at(-1 - tail) === right.at(-1 - tail))
-    tail++
-  return (
-    <details>
-      <summary>与上一版对照</summary>
-      <h4>原文</h4>
-      <p className="desk-quote">{left.slice(start, left.length - tail).join('\n') || '（空）'}</p>
-      <h4>修改后</h4>
-      <p className="desk-quote">{right.slice(start, right.length - tail).join('\n') || '（空）'}</p>
-    </details>
-  )
-}
 
 type Editing = { input: Draft; previous: DeskRun['draft'] }
 function signature(draft?: Draft | null) {
@@ -37,14 +21,40 @@ function signature(draft?: Draft | null) {
   ])
 }
 
-export function Manuscript({ run, initialVersion, actions, notice, read, reread }: RunProps) {
-  const [selected, select] = useState<number | undefined>(initialVersion)
-  const [editing, edit] = useState<Editing>()
+export function Manuscript({
+  run,
+  initialVersion,
+  actions,
+  notice,
+  read,
+  reread,
+  sourcePack,
+  onExport,
+}: RunProps) {
+  const copies = useCopies()
+  const [selected, select] = useCopy<number | undefined>('edition:' + run.id, initialVersion)
+  const [editing, edit] = useCopy<Editing | undefined>('writing:' + run.id, undefined)
+  const [quick, focusCheck] = useState<Evidence>()
   const [checking, check] = useState(false)
   const [confirm, ask] = useState<'cancel' | 'discard'>()
   const [discarding, setDiscarding] = useState<DeskRun['draft']>()
   const latest = run.versions.at(-1)!
-  const current = run.versions.find((v) => v.number === selected) ?? latest
+  const saved = Object.keys(copies.rows)
+    .filter(
+      (key) =>
+        key.startsWith('saved:writing:' + run.id + ':') || key.startsWith('fork:writing:' + run.id + ':'),
+    )
+    .flatMap((key) => {
+      const value = copies.get<Editing | undefined>(key, undefined)
+      return value?.input && typeof value.input.body === 'string' && Number.isInteger(value.input.version)
+        ? [{ key, draft: value.input }]
+        : []
+    })
+  useEffect(() => {
+    if (initialVersion !== undefined && !editing && run.versions.some((v) => v.number === initialVersion))
+      select(initialVersion)
+  }, [initialVersion])
+  const current = run.versions.find((v) => v.number === (editing?.input.version ?? selected)) ?? latest
   const previous = run.versions[run.versions.indexOf(current) - 1]
   const { number: version, body } = current
   const sources = current.sources ?? (version === latest.number ? run.sources : [])
@@ -116,8 +126,8 @@ export function Manuscript({ run, initialVersion, actions, notice, read, reread 
       result?.notes.find((n) => n.runId === run.id && n.runVersion == null)
     if (note) reread(note)
   }
-  function locate(_: string, page: number) {
-    const matches = sources.filter((s) => s.page === page)
+  function locate(sid: string, page: number) {
+    const matches = sources.filter((s) => s.page === page && (s.sourceId ?? run.sourceId) === sid)
     if (!matches.length) {
       notice('此页未列入本次依据，请先核对引用。', true)
       return
@@ -127,16 +137,16 @@ export function Manuscript({ run, initialVersion, actions, notice, read, reread 
       anchor &&
       matches.every((s) => s.start === anchor.start && s.end === anchor.end && s.quote === anchor.quote)
     )
-      read(page, anchor)
+      run.materials?.length ? read(page, anchor, sid) : read(page, anchor)
     else {
-      read(page)
+      run.materials?.length ? read(page, undefined, sid) : read(page)
       if (matches.length > 1) notice('这页有多条依据，可在“本轮依据”中逐句定位。')
     }
   }
   return (
-    <section className="desk-manuscript desk-rule" aria-label="正文与依据">
+    <section className="desk-manuscript desk-rule" aria-label={tr('正文与依据')}>
       <div className="desk-line">
-        <h3>正文与依据</h3>
+        <h3>{tr('正文与依据')}</h3>
         <div className="grow" />
         {run.adopted != null && <span className="desk-caption">已采用第 {run.adopted} 版</span>}
         <select
@@ -163,6 +173,70 @@ export function Manuscript({ run, initialVersion, actions, notice, read, reread 
           ))}
         </div>
       )}
+      {!editing && version === latest.number && !run.draft && !!current.paragraphs?.length && (
+        <section className="quick-check">
+          {current.paragraphs
+            .filter((p) => p.pending?.length)
+            .map((p) => {
+              const refs = sources.filter((r) => r.paragraphId === p.id)
+              return (
+                <article key={p.id}>
+                  <b>{p.text}</b>
+                  {refs.map((s, i) => (
+                    <div key={i} className="desk-line">
+                      <button className="text-btn" onClick={() => read(s.page, anchorOf(s), s.sourceId)}>
+                        {s.label} · 第 {s.page} {tr('页')}
+                      </button>
+                      <span className="grow">{s.quote}</span>
+                      <button className="secondary" disabled={actions.busy} onClick={() => focusCheck(s)}>
+                        {tr('核对这句')}
+                      </button>
+                    </div>
+                  ))}
+                  {quick?.paragraphId === p.id && sources.includes(quick) && (
+                    <fieldset disabled={actions.busy}>
+                      <p>对照上下文后选择关系。记入时自动保存新版本，仍由你决定是否采用。</p>
+                      <CheckForm
+                        key={sources.indexOf(quick)}
+                        run={run}
+                        edition={current}
+                        sources={sources}
+                        read={read}
+                        initial={quick}
+                        cancel={() => focusCheck(undefined)}
+                        save={async (value) => {
+                          const result = await actions.send({
+                            action: 'revise',
+                            runId: run.id,
+                            version,
+                            body,
+                            checks: [value],
+                          })
+                          const updated = result?.runs.find((r) => r.id === run.id)
+                          if (updated) {
+                            select(updated.versions.at(-1)?.number)
+                            focusCheck(undefined)
+                            notice('已保存核对意见与新版本。')
+                          }
+                        }}
+                      />
+                    </fieldset>
+                  )}
+                </article>
+              )
+            })}
+        </section>
+      )}
+      {editing && initialVersion && initialVersion !== version && (
+        <details className="desk-caution">
+          <summary>
+            你正在编辑第 {version} 版。展开对照重读来源第 {initialVersion} 版
+          </summary>
+          <div style={{ whiteSpace: 'pre-wrap' }}>
+            {run.versions.find((v) => v.number === initialVersion)?.body}
+          </div>
+        </details>
+      )}
       {current.review && <p className="desk-caption">本版作者核对说明　{current.review}</p>}
       {input ? (
         <fieldset disabled={actions.busy} className="desk-editor">
@@ -170,7 +244,7 @@ export function Manuscript({ run, initialVersion, actions, notice, read, reread 
             <b>底稿 · 第 {version} 版</b>
             <span className="desk-caption">
               {dirty
-                ? '尚未保存，离开前请保存草稿。'
+                ? '正在本机暂存，尚未保存为正式版本。'
                 : editing?.previous
                   ? '本机草稿已保存'
                   : '保留原稿，修改后另存新版。'}
@@ -182,7 +256,7 @@ export function Manuscript({ run, initialVersion, actions, notice, read, reread 
             </p>
           )}
           <textarea
-            aria-label="稿件正文"
+            aria-label={tr('稿件正文')}
             rows={12}
             value={input.body}
             maxLength={120000}
@@ -190,9 +264,10 @@ export function Manuscript({ run, initialVersion, actions, notice, read, reread 
             onChange={(e) => update({ body: e.target.value })}
           />
           <p className="desk-caption">
-            空行分段。页码写成 [1:3]，表示本材料第 3 页。改动判断后需重新核对依据。
+            空行分段。引文 [1:3] 对应材料 1 的第 3 页。改动判断后需重新核对依据。
           </p>
           <IssueList
+            key={version}
             items={issues}
             read={read}
             checks={input.issueChecks}
@@ -200,7 +275,7 @@ export function Manuscript({ run, initialVersion, actions, notice, read, reread 
           />
           {(!current.paragraphs || !!input.review) && (
             <label className="desk-field">
-              作者核对说明
+              {tr('作者核对说明')}
               <textarea
                 rows={2}
                 maxLength={4000}
@@ -251,18 +326,33 @@ export function Manuscript({ run, initialVersion, actions, notice, read, reread 
                   onClick={() => check(true)}
                 >
                   <Plus />
-                  添加原句核对
+                  {tr('添加原句核对')}
                 </button>
               )}
             </div>
           )}
           {conflict && (
             <div role="alert" className="desk-warning">
-              <p className="desk-caution">已有新稿或其他窗口改动了草稿。你的修改保留在上方，请复制后对照。</p>
+              <p className="desk-caution">
+                已有新稿或其他窗口改动了草稿。请核对差异，再以最新版本为底稿继续修改。
+              </p>
+              <VersionChanges before={run.draft?.body ?? latest.body} after={input.body} conflict />
               <details>
-                <summary>对照最新内容</summary>
+                <summary>{tr('对照最新内容')}</summary>
                 <p className="desk-quote">{run.draft?.body ?? latest.body}</p>
               </details>
+              <button
+                className="secondary"
+                onClick={() => {
+                  copies.put('fork:writing:' + run.id + ':' + crypto.randomUUID(), editing)
+                  select(latest.number)
+                  edit({ previous: run.draft, input: { version: latest.number, body: input.body } })
+                  check(false)
+                  ask(undefined)
+                }}
+              >
+                保留副本，以最新版本核对本窗正文
+              </button>
             </div>
           )}
           {confirm === 'cancel' ? (
@@ -286,19 +376,51 @@ export function Manuscript({ run, initialVersion, actions, notice, read, reread 
                 保存草稿
               </button>
               <button className="primary" disabled={!canSave || !changed} onClick={() => save('revise')}>
-                保存新版本
+                {tr('保存新版本')}
               </button>
             </div>
           )}
         </fieldset>
       ) : (
         <>
+          {saved.length > 0 && (
+            <details className="desk-subform">
+              <summary>冲突副本 · {saved.length} 份</summary>
+              <p>取回后只把正文放入编辑器，不继承旧稿的核对意见。当前正式版本不会改变。</p>
+              {saved.map(({ key, draft }, i) => (
+                <details key={key}>
+                  <summary>
+                    {tr('副本')} {i + 1} · 基于第 {draft.version} 版 · {draft.body.slice(0, 36)}
+                  </summary>
+                  <p className="desk-quote">{draft.body}</p>
+                  {draft.review && <p>{draft.review}</p>}
+                  {draft.issueChecks?.map((c) => (
+                    <p key={c.index}>
+                      第 {c.index} 项 · {c.reason}
+                    </p>
+                  ))}
+                  {draft.checks?.map((c, n) => (
+                    <p key={n}>
+                      {c.quote} · {c.reason}
+                    </p>
+                  ))}
+                  <VersionChanges before={latest.body} after={draft.body} conflict />
+                  <button
+                    className="secondary"
+                    onClick={() => begin({ version: latest.number, body: draft.body })}
+                  >
+                    取回副本 {i + 1} 的正文
+                  </button>
+                </details>
+              ))}
+            </details>
+          )}
           {run.draft && (
             <fieldset className="desk-subform" disabled={actions.busy}>
               <div className="desk-line">
                 <b>有一份本机草稿 · 基于第 {run.draft.version} 版</b>
                 <button className="text-btn" onClick={() => begin(run.draft!)}>
-                  继续编辑草稿
+                  {tr('继续编辑草稿')}
                 </button>
               </div>
               <details>
@@ -327,7 +449,7 @@ export function Manuscript({ run, initialVersion, actions, notice, read, reread 
                         ask(undefined)
                     }}
                   >
-                    确认删除草稿
+                    {tr('确认删除草稿')}
                   </button>
                 </div>
               ) : (
@@ -343,7 +465,7 @@ export function Manuscript({ run, initialVersion, actions, notice, read, reread 
               )}
             </fieldset>
           )}
-          <RichText text={body} sources={[run.sourceId]} onRead={locate} />
+          <RichText text={body} sources={grants(run).map((g) => g.sourceId)} onRead={locate} />
           {previous && <VersionChanges before={previous.body} after={body} />}
           <fieldset className="desk-line" disabled={actions.busy}>
             {!run.draft && (
@@ -359,24 +481,42 @@ export function Manuscript({ run, initialVersion, actions, notice, read, reread 
               </button>
             )}
             <div className="grow" />
-            <button className="secondary" onClick={() => actions.exportWord(run.id, version)}>
+            <button
+              className="secondary"
+              onClick={async () => {
+                if (await actions.exportWord(run.id, version)) onExport?.()
+              }}
+            >
               <Download />
-              导出 Word
+              {tr('导出 Word')}
             </button>
+            {sourcePack && (
+              <button
+                type="button"
+                className="secondary"
+                title="包括当前版本的 Word、正文、核对记录及引用原句，不含完整材料。"
+                onClick={() => void actions.exportWord(run.id, version, true)}
+              >
+                {tr('导出来源包')}
+              </button>
+            )}
             {canAdopt && !adopted && (
               <button
                 className="primary"
                 onClick={() => actions.send({ action: 'adopt', runId: run.id, version })}
               >
                 <Check />
-                采用此版
+                {tr('采用此版')}
               </button>
             )}
           </fieldset>
           <p className="desk-caption">
             重读和 Word 副本均使用第 {version} 版，不含草稿。{!canAdopt && '本稿仍待核对，暂不能采用。'}
           </p>
-          <IssueList items={issues} read={read} />
+          {sourcePack && !run.practice && run.workspaceId && (
+            <ZoteroManuscript run={run} version={version} body={body} pending={pending} />
+          )}
+          <IssueList key={version} items={issues} read={read} />
         </>
       )}
       <EvidenceList key={version} edition={current} sources={sources} read={read} />

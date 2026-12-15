@@ -1,3 +1,5 @@
+import { tr } from './locale'
+import { SkinControls, skinOptions, applySkin } from './Skin'
 import { useState } from 'react'
 import { Moon, Sun, Check } from 'lucide-react'
 import { Dialog } from './Panels'
@@ -17,10 +19,15 @@ function appearance() {
 }
 export function applyAppearance({ theme, density } = appearance()) {
   const root = document.documentElement
+  if (skinOptions().auto) {
+    const family = families.find((f) => f.light === theme || f.dark === theme)!
+    theme = window.matchMedia('(prefers-color-scheme: light)').matches ? family.light : family.dark
+  }
   root.style.colorScheme = theme.mode
   root.dataset.theme = theme.id
   root.dataset.density = density
   for (const [key, value] of Object.entries(theme.colors)) root.style.setProperty('--' + key, value)
+  applySkin()
 }
 export function Appearance({ close }: { close: () => void }) {
   const [{ theme, density }, set] = useState(appearance)
@@ -32,17 +39,17 @@ export function Appearance({ close }: { close: () => void }) {
     if (size !== density) writeState('misaka:density', size)
   }
   return (
-    <Dialog title="外观与主题" close={close}>
+    <Dialog title={tr('外观与主题')} close={close}>
       <div className="preference">
-        <span>明暗</span>
+        <span>{tr('明暗')}</span>
         <div className="switch">
           <button aria-pressed={theme.mode === 'light'} onClick={() => change(family.light)}>
             <Sun />
-            浅色
+            {tr('浅色')}
           </button>
           <button aria-pressed={theme.mode === 'dark'} onClick={() => change(family.dark)}>
             <Moon />
-            深色
+            {tr('深色')}
           </button>
         </div>
       </div>
@@ -69,7 +76,7 @@ export function Appearance({ close }: { close: () => void }) {
         })}
       </div>
       <div className="preference">
-        文字大小
+        {tr('文字大小')}
         <div className="switch">
           {scales.map(([key, name]) => (
             <button key={key} aria-pressed={density === key} onClick={() => change(theme, key)}>
@@ -78,9 +85,10 @@ export function Appearance({ close }: { close: () => void }) {
           ))}
         </div>
       </div>
+      <SkinControls theme={() => applyAppearance()} />
       <div className="foot">
         <button className="primary" onClick={close}>
-          完成
+          {tr('完成')}
         </button>
       </div>
     </Dialog>

@@ -4,17 +4,24 @@ from __future__ import annotations
 from starlette.exceptions import HTTPException
 
 from misaka.core.research import desk as research
-from misaka.core.research import desk_evidence
+from misaka.core.research import desk_evidence, desk_scope
 from misaka.serve import desk_store as store
+
+
+def _verify_edition(run, version):
+    digest = version.get("deliveryDigest")
+    if digest is not None and digest != desk_evidence.delivery_digest(run, version):
+        raise HTTPException(409, "稿件版本、问题处置或来源清单不一致，请重新核对。")
 
 
 def checked_sources(run, version, source, pages):
     """Never use the current version's references for an earlier manuscript."""
+    _verify_edition(run, version)
     refs = version.get("sources")
     if parts := version.get("paragraphs"):
-        expected = {(part["id"], int(n)) for part in parts for a, n in research.CITE.findall(part["text"])
-                    if int(a) == 1 and pages.get(int(n), "").strip()}
-        if refs is None or expected != {(ref.get("paragraphId"), ref["page"]) for ref in refs}:
+        expected = {(part["id"], int(a), int(n)) for part in parts for a, n in research.CITE.findall(part["text"])
+                    if pages.get(desk_scope.key(run, int(a), int(n)), "").strip()}
+        if refs is None or expected != {(r.get("paragraphId"), r.get("index", 1), r["page"]) for r in refs}:
             raise HTTPException(409, "本版的来源清单与段落引用不一致，请重新核对。")
     if refs is None:
         _, refs, _ = desk_evidence.evidence(
@@ -22,9 +29,18 @@ def checked_sources(run, version, source, pages):
         )
     layers = {}
     for ref in refs:
-        number = ref["page"]
+        index = ref.get("index", 1)
+        number = desk_scope.key(run, index, ref["page"])
         page = pages.get(number, "")
-        if (not page or ref["version"] != source.digest or ref.get("sourceId", source.id) != source.id
+        grants = desk_scope.materials(run)
+        if not 1 <= index <= len(grants):
+            raise HTTPException(409, "引用的材料编号无效。")
+        grant = grants[index - 1]
+        if (not page or ref["version"] != grant.get("sourceVersion", source.digest)
+                or ref.get("sourceId", source.id) != grant.get("sourceId", source.id)
+                or index == 1 and (ref["version"] != source.digest or ref.get("sourceId", source.id) != source.id)
+                or ref.get("sourceNumber", index) != index
+                or grant.get("name", ref["label"]) != ref["label"]
                 or not ref["quote"] or ref["quote"] not in page):
             raise HTTPException(409, "本版出处与当前获准的材料不一致，请重新核对。")
         if "layer" in ref:
@@ -37,23 +53,23 @@ def checked_sources(run, version, source, pages):
 
 def reread(state, run, version, source, pages):
     if any(n.get("runId") == run["id"] and n.get("runVersion") == version["number"]
-           and n.get("sourceId") == source.id and n.get("sourceVersion") == source.digest
            for n in state["notes"]):
         return
     refs = checked_sources(run, version, source, pages)
     if not refs:
         raise HTTPException(409, "本版尚无可定位的原句，请补充引用后带回重读。")
     links = version.get("links", [])
-    cited = {ref["page"] for ref in refs}
-    parent = next((item for item in run["chosen"] if item["page"] in cited), None)
-    choices = [r for r in refs if r["page"] == parent["page"]] if parent else refs
+    cited = {desk_scope.selected(run, ref) for ref in refs}
+    parent = next((item for item in run["chosen"] if desk_scope.selected(run, item) in cited), None)
+    choices = [r for r in refs if desk_scope.selected(run, r) == desk_scope.selected(run, parent)] if parent else refs
     ref = next((r for r in choices if r.get("checkedBy") == "作者"), choices[0])
+    grant = desk_scope.materials(run)[ref.get("index", 1) - 1]
     state["notes"].insert(0, {
-        "id": store.token(), "sourceId": source.id, "sourceVersion": source.digest,
+        "id": store.token(), "sourceId": grant["sourceId"], "sourceVersion": grant["sourceVersion"],
         "page": ref["page"], "quote": ref["quote"], "text": version["body"], "question": run["question"],
         "parentId": parent["noteId"] if parent else None, "links": links, "runId": run["id"],
-        "runVersion": version["number"], "version": 1, "firstPage": run["first"], "lastPage": run["last"],
-        **({"ranges": run["ranges"]} if run.get("ranges") else {}),
+        "runVersion": version["number"], "version": 1, "firstPage": grant["first"], "lastPage": grant["last"],
+        **({"ranges": grant["ranges"]} if grant.get("ranges") else {}),
         **{key: ref[key] for key in ("start", "end", "layer", "paragraphId") if key in ref},
     })
 
@@ -80,6 +96,7 @@ def _reopen(run, checks, number):
         return
     uncertain = False
     for old in reversed(run["versions"]):
+        _verify_edition(run, old)
         parts = old.get("paragraphs", [])
         relevant = parts if uncertain else [p for p in parts if p["id"] in affected]
         if not relevant and parts:
@@ -91,10 +108,13 @@ def _reopen(run, checks, number):
                 part["pending"].append(warning)
         if warning not in old["pending"]:
             old["pending"].append(warning)
+        if "deliveryDigest" in old:
+            old["deliveryDigest"] = desk_evidence.delivery_digest(run, old)
         uncertain = uncertain or any(p.get("unknownLineage") for p in relevant)
 
 
 def edit(run, version, source, pages, data):
+    _verify_edition(run, version)
     if data.action == "propose":
         return propose(run, version, data)
     if run["versions"][-1]["number"] != data.version:

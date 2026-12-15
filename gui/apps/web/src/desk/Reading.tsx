@@ -1,13 +1,26 @@
+import { tr } from '../locale'
 import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, ChevronLeft, ChevronRight, LockKeyhole, PencilLine, ScanText } from 'lucide-react'
 import { err, url, useGet, type Material, type Notify, type Page } from '../api'
+import { ReadingLayers, highlight, selectionSpan, usePassages } from './ReadingLayers'
+import { ReadActions, type ReadPlan } from './ReadActions'
+import { NativeReading, type ReadingOptions } from './NativeReading'
+import { ReadingTools } from './ReadingTools'
+import { useCopy } from './Copies'
 import { Alert } from '../Panels'
 import { statuses, type DeskActions, type DeskRun, type PrivateNote } from './service'
 
 type Draft = { quote: string; text: string; question: string; id?: string; version?: number }
 const empty: Draft = { quote: '', text: '', question: '' }
 type Props = {
+  startReading?: ReadPlan
+  nativeReading?: ReadingOptions
+  configured?: boolean
+  blocked?: string[]
+  supportsLayers?: boolean
+  chooseSource?: (id: string, p: number) => void
   w: string
+  documents?: Material[]
   doc: Material
   page: number
   go: (page: number) => void
@@ -22,7 +35,14 @@ type Props = {
 }
 
 export function Reading({
+  startReading,
+  nativeReading,
+  configured,
+  blocked,
+  supportsLayers,
+  chooseSource,
   w,
+  documents,
   doc,
   page,
   go,
@@ -35,6 +55,7 @@ export function Reading({
   openRun,
   read,
 }: Props) {
+  const marks = usePassages(doc.id, page)
   const paper = useRef<HTMLParagraphElement>(null)
   const [marked, mark] = useState(focusNote)
   const [query, search] = useState('')
@@ -46,7 +67,7 @@ export function Reading({
         v.toLocaleLowerCase().includes(filter),
       ),
   )
-  const [drafts, setDrafts] = useState<Record<number, Draft>>({})
+  const [drafts, setDrafts] = useCopy<Record<number, Draft>>('note:' + doc.id, {})
   const draft = drafts[page] ?? empty
   const update = (fields: Partial<Draft>) => setDrafts((old) => ({ ...old, [page]: { ...draft, ...fields } }))
   const clear = () => setDrafts((old) => ({ ...old, [page]: empty }))
@@ -60,12 +81,15 @@ export function Reading({
     ref.start >= 0 &&
     points.slice(ref.start, ref.end).join('') === ref.quote
   useEffect(() => {
-    if (exact) paper.current?.querySelector('mark')?.scrollIntoView?.({ block: 'center' })
-  }, [exact, marked, page])
+    if (exact || marks.focus)
+      paper.current?.querySelector('mark[data-focus=true]')?.scrollIntoView?.({ block: 'center' })
+  }, [exact, marked, page, marks.focus, text])
   function locate(n: PrivateNote) {
+    marks.locate(undefined)
     mark(n.id)
     go(n.page)
-    if (n.page === page) paper.current?.querySelector('mark')?.scrollIntoView?.({ block: 'center' })
+    if (n.page === page)
+      paper.current?.querySelector('mark[data-focus=true]')?.scrollIntoView?.({ block: 'center' })
   }
   const short = text.length <= 300
   const quote = draft.quote || (short ? text : '')
@@ -80,6 +104,8 @@ export function Reading({
       !paper.current.contains(selection.focusNode)
     )
       return
+    if (supportsLayers && selection.rangeCount)
+      marks.select(selectionSpan(selection.getRangeAt(0), paper.current, text, page))
     const quote = selection.toString()
     if (quote.trim() && text.includes(quote)) update({ quote })
   }
@@ -113,9 +139,14 @@ export function Reading({
   }
   return (
     <div className="desk-spread">
-      <section className="desk-source" aria-label="材料原文">
+      <section className="desk-source" aria-label={tr('材料原文')}>
         <div className="desk-line desk-pages">
-          <button className="icon" aria-label="上一页" disabled={page <= 1} onClick={() => go(page - 1)}>
+          <button
+            className="icon"
+            aria-label={tr('上一页')}
+            disabled={page <= 1}
+            onClick={() => go(page - 1)}
+          >
             <ChevronLeft />
           </button>
           {doc.pages <= 10 ? (
@@ -139,7 +170,7 @@ export function Reading({
                 max={doc.pages}
                 key={page}
                 defaultValue={page}
-                aria-label="跳转页码"
+                aria-label={tr('跳转页码')}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') e.currentTarget.blur()
                 }}
@@ -149,42 +180,86 @@ export function Reading({
                   else e.target.value = String(page)
                 }}
               />{' '}
-              / {doc.pages} 页
+              / {doc.pages} {tr('页')}
             </label>
           )}
           <button
             className="icon"
-            aria-label="下一页"
+            aria-label={tr('下一页')}
             disabled={page >= doc.pages}
             onClick={() => go(page + 1)}
           >
             <ChevronRight />
           </button>
         </div>
+        {documents && <ReadingTools w={w} doc={doc} others={documents} text={text} go={go} page={page} />}
+        {supportsLayers && (
+          <ReadingLayers
+            w={w}
+            doc={doc}
+            page={page}
+            go={go}
+            marks={marks}
+            notice={notice}
+            choose={chooseSource}
+            read={read}
+            text={text}
+          />
+        )}
+        {nativeReading && documents && (
+          <div className="reading-layers">
+            <NativeReading
+              w={w}
+              options={nativeReading}
+              doc={doc}
+              documents={documents}
+              page={page}
+              blocked={blocked || []}
+              read={(sid, n) => chooseSource?.(sid, n)}
+            />
+          </div>
+        )}
+        {!nativeReading && supportsLayers && startReading && (
+          <div className="reading-layers">
+            <ReadActions
+              start={startReading}
+              doc={doc}
+              page={page}
+              documents={documents || []}
+              runs={runs}
+              openRun={openRun}
+              blocked={blocked || []}
+              configured={!!configured}
+            />
+          </div>
+        )}
         <article className="desk-leaf" key={page}>
           <h2>{doc.name.replace(/\.(txt|pdf|md)$/i, '')}</h2>
           {info.error ? (
             <>
               <Alert text={err(info.error)} />
               <button className="secondary" onClick={() => void info.refetch()}>
-                重新读取
+                {tr('重新读取')}
               </button>
             </>
           ) : (
             <p ref={paper} tabIndex={0} onMouseUp={selectText} onKeyUp={selectText} onTouchEnd={selectText}>
-              {exact && ref ? (
-                <>
-                  {points.slice(0, ref.start).join('')}
-                  <mark>{ref.quote}</mark>
-                  {points.slice(ref.end).join('')}
-                </>
-              ) : (
-                text || (info.isFetching ? '正在读取…' : '本页没有可提取的文字。')
-              )}
+              {text
+                ? highlight(
+                    text,
+                    supportsLayers ? marks.spans : [],
+                    marks.focus ??
+                      (exact && ref
+                        ? { page, start: ref.start!, end: ref.end!, quote: ref.quote }
+                        : undefined),
+                  )
+                : info.isFetching
+                  ? '正在读取…'
+                  : '本页没有可提取的文字。'}
             </p>
           )}
           <footer>
-            第 {page} 页 {info.data?.printedPage && ' · 印刷页码 ' + info.data.printedPage}
+            第 {page} {tr('页')} {info.data?.printedPage && ' · 印刷页码 ' + info.data.printedPage}
           </footer>
         </article>
         <div className="desk-line">
@@ -192,7 +267,7 @@ export function Reading({
           {doc.kind === 'pdf' && (
             <button className="text-btn" onClick={() => read(page)}>
               <ScanText />
-              核对原图
+              {tr('核对原图')}
             </button>
           )}
         </div>
@@ -205,11 +280,11 @@ export function Reading({
         <h3>
           <LockKeyhole />
           {draft.id ? '编辑私注' : '写私注'}
-          <span className="desk-caption">仅你可见</span>
+          <span className="desk-caption">{tr('仅你可见')}</span>
         </h3>
         <fieldset disabled={actions.busy || !text}>
           <label className="desk-field">
-            摘录原句 · 第 {page} 页
+            摘录原句 · 第 {page} {tr('页')}
             <textarea
               rows={2}
               value={draft.quote}
@@ -222,20 +297,22 @@ export function Reading({
             <p className="desk-caution">请逐字引用本页中的一段原文，最多 8000 字。</p>
           )}
           <label className="desk-field">
-            个人批注
+            {tr('个人批注')}
             <textarea
               rows={2}
               value={draft.text}
+              aria-label={tr('个人批注')}
               maxLength={16000}
               placeholder="记下你的理解或猜想"
               onChange={(e) => update({ text: e.target.value })}
             />
           </label>
           <label className="desk-field">
-            我的问题
+            {tr('我的问题')}
             <textarea
               rows={2}
               value={draft.question}
+              aria-label={tr('我的问题')}
               maxLength={4000}
               placeholder="哪一点需要进一步核对？"
               onChange={(e) => update({ question: e.target.value })}
@@ -245,7 +322,7 @@ export function Reading({
           <div className="desk-line">
             {draft.id ? (
               <button className="secondary" onClick={clear}>
-                取消编辑
+                {tr('取消编辑')}
               </button>
             ) : (
               <span className="desk-caption">保存后可单独提交问题。</span>
@@ -263,7 +340,7 @@ export function Reading({
         {notes.length > 2 && (
           <input
             type="search"
-            aria-label="查找私注"
+            aria-label={tr('查找私注')}
             placeholder="查找原句、批注或问题"
             value={query}
             onChange={(e) => search(e.target.value)}
@@ -280,7 +357,7 @@ export function Reading({
               <button
                 className="icon"
                 aria-label={'编辑第 ' + n.page + ' 页私注'}
-                title="编辑私注"
+                title={tr('编辑私注')}
                 onClick={() => edit(n)}
               >
                 <PencilLine />
@@ -303,7 +380,7 @@ export function Reading({
             )}
             {n.parentId && notes.some((p) => p.id === n.parentId) && (
               <button className="text-btn" onClick={() => locate(notes.find((p) => p.id === n.parentId)!)}>
-                核对原私注
+                {tr('核对原私注')}
               </button>
             )}
             {runs
@@ -325,7 +402,7 @@ export function Reading({
               disabled={!!n.runId && runs.some((r) => r.id === n.runId && r.status === 'revoked')}
               onClick={() => plan(n.id)}
             >
-              请研究组考虑
+              {tr('请研究组考虑')}
               <ArrowUpRight />
             </button>
           </article>

@@ -1,4 +1,4 @@
-"""Build or audit a native internal desktop candidate. Never publish or use signing credentials."""
+"""Build or audit a native desktop candidate. Release builds use named OS signing identities."""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def check_version(version: str) -> None:
 
 def check_tag(tag: str, version: str) -> None:
     if tag != f"v{version}":
-        raise ValueError("The tag must match the Agent project version.")
+        raise ValueError("The tag must match the target project version.")
 
 
 def check_commit(commit: str, name: str) -> None:
@@ -109,12 +109,15 @@ def versions() -> dict:
     for key in (
         "agent_version",
         "gui_version",
+        "desktop_version",
         "node",
         "pnpm",
         "electron",
         "electron-builder",
     ):
         check_version(config[key])
+    if config["desktop_version"] != config["gui_version"]:
+        raise ValueError("The desktop version must track the GUI, independently of the Agent.")
     if config["agent_version"] != release.project_version():
         raise ValueError("Agent version mismatch in versions.json.")
     if set(config["targets"]) != set(release.DESKTOP_TARGETS):
@@ -154,7 +157,7 @@ def versions() -> dict:
     pin, repository = config["gui_commit"], config["gui_repository"]
     if pin is not None or repository is not None:
         check_commit(pin, "GUI")
-        if repository != "Luciole-Studio/Misaka-GUI":
+        if repository not in {"Luciole-Studio/Misaka-GUI", "AlexenderSokolov/Misaka-Desktop-Pilot"}:
             raise ValueError("Unrecognized GUI repository.")
     return config
 
@@ -176,8 +179,26 @@ class Plan:
     gui_version: str
     gui_commit: str
     target: str = WINDOWS
+    desktop_version: str | None = None
+    distribution: bool = False
+
+    @property
+    def app_version(self) -> str:
+        # Historical sidecars used the Agent version as the application version.
+        return self.desktop_version or self.agent_version
+
+    @property
+    def signature(self) -> str:
+        if self.distribution:
+            return {
+                "windows-x86_64": "authenticode",
+                "darwin-arm64": "developer-id-notarized",
+                "linux-x86_64": "ed25519-manifest",
+            }[self.target]
+        return versions()["targets"][self.target]["signature"]
 
     def __post_init__(self):
+        check_version(self.app_version)
         check_version(self.agent_version)
         check_version(self.gui_version)
         check_commit(self.agent_commit, "Agent")
@@ -187,7 +208,7 @@ class Plan:
 
 
 def resolve_plan(
-    config: dict, gui: Path, *, clean: bool, target: str = WINDOWS
+    config: dict, gui: Path, *, clean: bool, target: str = WINDOWS, distribution: bool = False
 ) -> Plan:
     desktop = gui / "apps" / "desktop"
     for directory in (gui, desktop):
@@ -223,6 +244,8 @@ def resolve_plan(
         config["gui_version"],
         git(gui, "rev-parse", "HEAD"),
         target,
+        config["desktop_version"],
+        distribution,
     )
     check_gui_commit(config["gui_commit"], plan.gui_commit, require_pin=False)
     return plan
@@ -290,6 +313,7 @@ def verify_bundle(resources: Path, manifest: dict, plan: Plan) -> None:
             for key in ("platform", "arch", "signature", "python", "tools")
         },
         "apiMajor": 1,
+        "signature": plan.signature,
         "guiCommit": plan.gui_commit,
         "guiVersion": plan.gui_version,
         "agentCommit": plan.agent_commit,
@@ -446,11 +470,11 @@ def verify_runtime(runtime: Path, version: str, target_name: str = WINDOWS) -> N
         raise ValueError("Unexpected runtime version.")
     locked = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))["package"]
     pins = {item["name"]: item["version"] for item in locked}
-    for dep in ("starlette", "uvicorn", "anthropic", "boto3", "openai", "google-genai"):
+    for dep in ("starlette", "uvicorn", "anthropic", "boto3", "openai", "google-genai", "pyjwt", "cryptography"):
         name = dep.replace("-", "_")
         if not (packages / f"{name}-{pins[dep]}.dist-info/METADATA").is_file():
             raise ValueError(f"Runtime missing locked {name}.")
-    for module in ("starlette", "uvicorn"):
+    for module in ("starlette", "uvicorn", "jwt", "cryptography"):
         if not (packages / module / "__init__.py").is_file():
             raise ValueError(f"Runtime missing {module}.")
     verify_modules(packages)
@@ -537,10 +561,10 @@ def installer_info(setup: Path) -> dict:
 
 
 def collect(output: Path, plan: Plan, *, verify_only: bool = False) -> None:
-    *installers, manifest, sums = asset_names(plan.agent_version, plan.target)
+    *installers, manifest, sums = asset_names(plan.app_version, plan.target)
     if not verify_only:
         check_available(
-            plan.agent_version,
+            plan.app_version,
             [p.name for p in output.iterdir() if p.name not in installers],
             plan.target,
         )
@@ -560,7 +584,7 @@ def collect(output: Path, plan: Plan, *, verify_only: bool = False) -> None:
         licenses[name] = release._sha256(root / name.removeprefix("resources/"))
     report = {
         **verify_payload(output, plan),
-        "appVersion": plan.agent_version,
+        "appVersion": plan.app_version,
         "bundleSha256": release._sha256(output / "bundle.json"),
         "asarSha256": release._sha256(resources / "app.asar"),
         "licenses": licenses,
@@ -633,21 +657,25 @@ def package(
         if output.is_relative_to(runtime):
             raise ValueError("Write the installer outside the runtime.")
         verify_runtime(runtime, plan.agent_version, plan.target)
-        # Dependencies were installed from the frozen lock. Invoking pnpm run
-        # under the isolated build HOME can replace that installation because
-        # its default store directory has changed. Run the installed Vite CLI.
-        subprocess.run(
-            [commands["node"], "node_modules/vite/bin/vite.js", "build", "apps/web"],
-            cwd=gui, env=env, check=True,
-        )
+        subprocess.run([commands["node"], "node_modules/vite/bin/vite.js", "build", "apps/web"], cwd=gui, env=env, check=True)
         env.update(
             MISAKA_BUNDLE_DIR=str(runtime),
             MISAKA_OUTPUT_DIR=str(output),
             MISAKA_AGENT_VERSION=plan.agent_version,
+            MISAKA_DESKTOP_VERSION=plan.app_version,
             MISAKA_AGENT_COMMIT=plan.agent_commit,
             MISAKA_GUI_COMMIT=plan.gui_commit,
-            MISAKA_DESKTOP_LAYOUT=json.dumps(config["targets"][plan.target]),
+            MISAKA_DESKTOP_LAYOUT=json.dumps({**config["targets"][plan.target], "signature": plan.signature}),
         )
+        if plan.distribution:
+            env["MISAKA_DISTRIBUTION"] = "stable"
+            for key in ("MISAKA_WINDOWS_CERT_SHA1", "MISAKA_APPLE_IDENTITY", "MISAKA_NOTARY_PROFILE"):
+                if os.environ.get(key):
+                    env[key] = os.environ[key]
+            if plan.target == WINDOWS and shutil.which("signtool"):
+                env["MISAKA_SIGNTOOL"] = shutil.which("signtool")
+        if os.environ.get("MISAKA_UPDATE_PUBLIC_KEY"):
+            env["MISAKA_UPDATE_PUBLIC_KEY"] = os.environ["MISAKA_UPDATE_PUBLIC_KEY"]
         if os.environ.get("MISAKA_ELECTRON_ZIP"):
             # pack.mjs independently checks the pinned archive name and SHA-256.
             env["MISAKA_ELECTRON_ZIP"] = os.environ["MISAKA_ELECTRON_ZIP"]
@@ -662,7 +690,7 @@ def package(
             subprocess.run(
                 [commands["node"], *args], cwd=gui / "apps/desktop", env=env, check=True
             )
-    if resolve_plan(config, gui, clean=True, target=plan.target) != plan:
+    if resolve_plan(config, gui, clean=True, target=plan.target, distribution=plan.distribution) != plan:
         raise ValueError("Source checkout changed during the build.")
 
 
@@ -704,22 +732,22 @@ def main(argv: list[str] | None = None) -> int:
         help="JSON array of existing prerelease asset names",
     )
     parser.add_argument(
-        "--require-signed", action="store_true", help="reject internal builds"
+        "--require-signed", action="store_true", help="verify native signatures and final three-platform attestation"
     )
+    parser.add_argument("--distribution", action="store_true", help="prepare a native release for external attestation")
     args = parser.parse_args(argv)
     try:
-        if args.require_signed:
-            raise ValueError(
-                "Development candidates are unsigned or ad-hoc. Distribution signing is disabled."
-            )
+        distribution = args.require_signed or args.distribution
+        if distribution and (not os.environ.get("MISAKA_UPDATE_PUBLIC_KEY") or not args.gui_dir or not args.output_dir):
+            raise ValueError("Refusing unsigned release. Supply the pinned update key and both source and output directories.")
         config = versions()
         target = args.target or release.host_target()
         if target not in config["targets"]:
             raise ValueError("Unsupported desktop target.")
-        version = config["agent_version"]
+        version = config["desktop_version"]
         if args.tag is not None:
-            check_tag(args.tag, version)
             check_commit(config["gui_commit"], "GUI")
+            check_tag(args.tag.removeprefix("desktop-"), version)
             if git(
                 ROOT, "rev-parse", "--verify", f"refs/tags/{args.tag}^{{commit}}"
             ) != git(ROOT, "rev-parse", "HEAD"):
@@ -740,13 +768,29 @@ def main(argv: list[str] | None = None) -> int:
         plan = None
         if args.gui_dir is not None:
             gui = args.gui_dir.resolve()
-            plan = resolve_plan(config, gui, clean=not simple_check, target=target)
+            plan = resolve_plan(config, gui, clean=not simple_check, target=target, distribution=distribution)
+            if distribution:
+                for kind, actual in (("GUI", plan.gui_commit), ("AGENT", plan.agent_commit)):
+                    if os.environ.get(f"MISAKA_RELEASE_{kind}_COMMIT") != actual:
+                        raise ValueError(f"Distribution requires a pinned {kind} commit.")
         if not simple_check:
             output = (args.output_dir or ROOT / "dist/desktop/candidate").resolve()
             if not args.collect_only and not args.verify_only:
                 package(gui, output, runtime, config, plan)
             collect(output, plan, verify_only=args.verify_only)
-            print(f"Verified internal {target} installer, payload and checksums.")
+            if plan.distribution:
+                subprocess.run(
+                    ["node", str(gui / "apps/desktop/build/signatures.mjs"), "check", str(output), str(SPECS), target],
+                    check=True,
+                )
+            if args.require_signed:
+                subprocess.run(
+                    ["node", str(gui / "apps/desktop/build/attest.mjs"), "check", str(output)],
+                    check=True,
+                )
+            elif distribution:
+                print("Native stage only. The three-platform signed update manifest is still required.")
+            print(f"Verified {target} installer, payload and checksums.")
         else:
             print(
                 "Verified desktop configuration only. No installer inspected or produced."
@@ -755,7 +799,7 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"Agent {plan.agent_version} ({plan.agent_commit}), GUI {plan.gui_version} ({plan.gui_commit})."
             )
-        if config["gui_commit"] is None:
+        if config["gui_commit"] is None and not distribution:
             print("Local only. GUI remote revision unpinned. Release disabled.")
         return 0
     except (

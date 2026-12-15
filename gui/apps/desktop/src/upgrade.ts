@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync,
   renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { cp, lstat, rm } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { promisify } from "node:util";
 import type { VerifiedBundle } from "./bundle.js";
 import { childEnvironment } from "./service-process.js";
@@ -56,7 +56,69 @@ function recover(home: string, backups: string, journal: string) {
   unlinkSync(journal);
 }
 
-export async function openVersion<T>(home: string, next: string, operations: Upgrade<T>): Promise<T> {
+const secretPath = /^(?:profiles\/(?:sisters\/)?[^/]+\/)?(?:credentials|\.env)$/i;
+
+async function copyProfile(source: string, candidate: string, manual = false) {
+  await cp(source, candidate, {
+    recursive: true, force: false, errorOnExist: true, preserveTimestamps: true,
+    async filter(path) {
+      if (path === join(source, "run") || path === join(source, marker)) return false;
+      if (manual && secretPath.test(relative(source, path).replaceAll("\\", "/"))) return false;
+      const stat = await lstat(path);
+      if (!stat.isDirectory() && !(stat.isFile() && stat.nlink === 1)) throw new Error("profile");
+      return true;
+    }
+  });
+}
+
+async function preserveLogins(source: string, candidate: string) {
+  async function visit(folder: string, target: string) {
+    if (!lstatSync(folder).isDirectory() || !lstatSync(target).isDirectory()) throw new Error("profile");
+    for (const name of readdirSync(folder)) {
+      if (name.toLowerCase() === "credentials" || name.toLowerCase() === ".env")
+        await copyProfile(join(folder, name), join(target, name));
+    }
+  }
+  await visit(source, candidate);
+  for (const relativeDir of ["profiles", "profiles/sisters"]) {
+    const folder = join(source, relativeDir);
+    const copied = join(candidate, relativeDir);
+    if (!existsSync(folder) || !existsSync(copied)) continue;
+    if (!lstatSync(folder).isDirectory() || !lstatSync(copied).isDirectory()) throw new Error("profile");
+    for (const name of readdirSync(folder)) {
+      if (name === "sisters" && relativeDir === "profiles") continue;
+      if (lstatSync(join(folder,name)).isDirectory() && existsSync(join(copied,name)))
+        await visit(join(folder,name),join(copied,name));
+    }
+  }
+}
+
+function snapshots(home: string) {
+  const folder = join(dirname(home), "manual-backups");
+  mkdirSync(folder, { recursive: true, mode: 0o700 });
+  if (!lstatSync(folder).isDirectory()) throw new Error("profile");
+  return folder;
+}
+
+export function latestSnapshot(home: string) {
+  const current = revision(home);
+  return readdirSync(snapshots(home)).filter(name => archive.test(name) && name.endsWith("-" + current)).sort().at(-1);
+}
+
+export async function backupProfile(home: string, check: (source: string, candidate: string) => Promise<void>) {
+  const current = revision(home);
+  if (current === "legacy") throw new Error("profile");
+  const folder = snapshots(home);
+  const candidate = join(folder, ".staging-" + randomUUID());
+  await copyProfile(home, candidate, true);
+  await check(home, candidate);
+  writeFileSync(join(candidate, marker), current, { mode: 0o600, flag: "wx", flush: true });
+  const name = Date.now() + "-" + randomUUID() + "-" + current;
+  renameSync(candidate, join(folder, name));
+  return name;
+}
+
+export async function openVersion<T>(home: string, next: string, operations: Upgrade<T>, restoreName?: string): Promise<T> {
   if (!build.test(next)) throw new Error("profile");
   const root = dirname(home);
   const backups = join(root, "profile-backups");
@@ -69,25 +131,23 @@ export async function openVersion<T>(home: string, next: string, operations: Upg
     writeFileSync(join(home, marker), next, { mode: 0o600, flag: "wx", flush: true });
   }
   const previous = revision(home);
-  if (previous === next) return operations.start();
+  if (previous === next && !restoreName) return operations.start();
+  if (restoreName && (!archive.test(restoreName) || !restoreName.endsWith("-" + next)
+      || previous !== next)) throw new Error("profile");
 
-  const matching = readdirSync(backups).filter(name => archive.test(name) && name.endsWith("-" + next)).sort().at(-1);
-  const source = matching ? join(backups, matching) : home;
+  const matching = restoreName ?? readdirSync(backups).filter(name => archive.test(name) && name.endsWith("-" + next)).sort().at(-1);
+  const source = matching ? join(restoreName ? snapshots(home) : backups, matching) : home;
   if (matching && (revision(source) !== next || !await operations.confirmRestore())) throw new Error("restore");
   const staging = mkdtempSync(join(root, "profile-stage-"));
   const candidate = join(staging, "next");
   try {
     // Keep the original intact throughout migration. Never import links,
     // sockets or locks from another installation into a new profile.
-    await cp(source, candidate, {
-      recursive: true, force: false, errorOnExist: true, preserveTimestamps: true,
-      async filter(path) {
-        if (path === join(source, "run") || path === join(source, marker)) return false;
-        const stat = await lstat(path);
-        if (!stat.isDirectory() && !(stat.isFile() && stat.nlink === 1)) throw new Error("profile");
-        return true;
-      }
-    });
+    // Rolling back to a different build must not re-enable credentials
+    // from a historical profile or pair new credentials with an old endpoint.
+    await copyProfile(source, candidate, !!matching);
+    // Restoring documents cannot restore a removed credential.
+    if (restoreName) await preserveLogins(home, candidate);
     if (previous === "legacy" && !matching) {
       const old = workspaceFile(root, home);
       if (existsSync(old)) {

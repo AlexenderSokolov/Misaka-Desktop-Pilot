@@ -1,3 +1,19 @@
+import { TeamBoard } from './TeamBoard'
+import { version as desktopVersion } from '../../../package.json'
+import { GlobalSearch } from './GlobalSearch'
+import { ResearchGraph } from './ResearchGraph'
+import { Feedback, FeedbackButton } from './Feedback'
+import { ActionCard } from './ActionCard'
+import type { Item } from './CommandMenu'
+import type { MethodChoice } from './Marketplace'
+import { Bundles } from './Bundles'
+import { LinkedProject } from './LinkedProject'
+import { LanguagePicker } from './LanguagePicker'
+import { useLocale, tr } from './locale'
+import { useChatCards, ConversationCard, localOutline } from './ConversationCard'
+import { QuickControls, UsageLine, profileText } from './GenerationControls'
+import { modelLabel } from './api'
+import type { ContextUsage, Generation } from './api'
 import { useEffect, useRef, useState, useMemo } from 'react'
 import {
   ArrowRight,
@@ -77,20 +93,33 @@ import {
 } from './api'
 import { ProjectFolder, examplesIcons } from './NavigationIcons'
 import { MisakaLogo } from './community/MisakaLogo'
+import { PrivateCopies } from './desk/Copies'
+import { Marketplace } from './Marketplace'
+import { Projects, StartHere, useProjects } from './Home'
+import { SettingsCenter, workspaceSetup, useWorkspacePreferences } from './SettingsCenter'
 import { AppBar, LayoutSwitch, Tool, Menu } from './Chrome'
 import { Appearance } from './Appearance'
 import { examples } from './examples'
 import { Composer, NextMessage } from './Composer'
 import { BranchDialog, ConversationInfo, Methods, ProjectSearch, useArchive } from './Workbench'
 import { RichText } from './RichText'
-import { Dialog, Reader, Settings, ProjectDialog, Library, AskCard, Alert } from './Panels'
+import { Dialog, Reader, ProjectDialog, Library, AskCard, Alert } from './Panels'
 import { StudyPage } from './Study'
 import { ResearchDesk, type DeskLaunch } from './desk/ResearchDesk'
 import { statuses, useDeskState } from './desk/service'
 import { ResearchStatusBadge } from './community/ResearchStatusBadge'
 
 type Modal =
+  | 'graph'
+  | 'global'
+  | 'team'
+  | 'native'
+  | 'links'
+  | 'bundles'
+  | 'feedback'
   | 'settings'
+  | 'manage'
+  | 'market'
   | 'appearance'
   | 'project'
   | 'library'
@@ -104,6 +133,7 @@ type Modal =
   | 'projects'
   | 'methods'
   | 'context'
+  | 'conversationCard'
   | 'branch'
   | null
 type View = { kind: 'home' | 'session' | 'study' | 'example' | 'desk'; id: string }
@@ -194,16 +224,27 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
     say({ text, bad })
     timer.current = window.setTimeout(() => say(undefined), bad ? 6500 : 3200)
   }
-  const close = () => show(null)
+  const close = () => {
+    setFirstSection('模型与服务')
+    show(null)
+  }
   const current = focused.kind,
     sampleIndex = Number(focused.id)
   const caps = (feature: string) => !demo && hello.capabilities.includes(feature)
-  const status = useGet<Setup>(paths.setup, caps('setup')),
-    setup = status.data || blankSetup
   const workspaces = useGet<WorkspaceData>(paths.projects, caps('workspaces'))
-  const projects = workspaces.data?.workspaces || []
+  const projects = useProjects(workspaces.data?.workspaces ?? [], caps('drafts'))
   const project = projects.find((p) => p.id === choice) || projects[0] || empty
   const w = project.id
+  const settingsPath = workspaceSetup(w, caps('preferences'))
+  const status = useGet<Setup>(settingsPath, caps('setup'))
+  const setup = status.data || blankSetup
+  useWorkspacePreferences(setup.preferences)
+  const started = useRef(false)
+  useEffect(() => {
+    if (started.current || !status.data || workspaces.isLoading) return
+    started.current = true
+    if (setup.preferences?.openLast === false) setView(home, 'reset')
+  }, [status.data, workspaces.isLoading])
   const sources = useGet<SourceData>(paths.sources(w), !!w)
   const docs = useMemo(() => {
     const raw = sources.data?.materials || []
@@ -215,7 +256,8 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
   }, [sources.data])
   const selection = picked.map((id) => docs.find((d) => d.id === id)).filter(Boolean) as Material[]
   const list = useGet<SessionsData>(paths.sessions(w), !!w && caps('sessions'))
-  const sessions = list.data?.sessions || []
+  const cards = useChatCards(w, list.data?.sessions || [], caps('drafts'))
+  const sessions = cards.sessions
   const archive = useArchive(w)
   const recentChats = sessions.filter((s) => !archive.ids.has(s.id))
   const studiesQ = useGet<StudiesData>(paths.studies(w), !!w && caps('research'))
@@ -223,7 +265,11 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
   const supportsDesk = caps('desk') && caps('workspaces') && caps('reading')
   const desk = useDeskState(w, supportsDesk)
   const deskRuns = desk.data?.runs || []
-  const plans = deskRuns.filter((run) => run.status === 'planned')
+  const plans = deskRuns.filter(
+    (run) =>
+      ['planned', 'stopped', 'interrupted'].includes(run.status) ||
+      (run.status !== 'revoked' && run.pending.length > 0),
+  )
   const asks = useQuestions(w, caps('sessions')).data?.interactions || []
   const approvals = studies.filter(pendingStudy)
   const pending = asks.length + approvals.length + plans.length
@@ -233,11 +279,19 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
   const posting = !!active && ['working', 'paused'].includes(active.state)
   const [checking, checkTurn] = useState('')
   const awaitingReceipt = onSession && (!!recordDraft('pending:' + focused.id) || checking === focused.id)
-  const selectedMode = mode ?? (setup.configured ? 'input' : 'extract')
+  const selectedMode = mode ?? (setup.configured && !setup.preferences?.localOnly ? 'input' : 'extract')
   const provider = setup.providers.find((p) => p.id === setup.provider)
   const setupIssue = setup.provider === stepProvider ? stepIssue(provider, setup.model) : ''
   const draftKey = 'draft:' + (w || 'new') + ':' + current + ':' + focused.id
   const choiceKey = draftKey.replace('draft:', 'choice:')
+  type PlanOptions = { methods: MethodChoice[]; members: string[]; deep: boolean }
+  const [options, chooseOptions] = useState<{ key: string; options: PlanOptions }>()
+  const planOptions = options?.key === draftKey ? options.options : { methods: [], members: [], deep: false }
+  const { methods: selectedMethods, members: selectedMembers, deep } = planOptions
+  function configure(delta: Partial<PlanOptions>) {
+    chooseOptions({ key: draftKey, options: { ...planOptions, ...delta } })
+  }
+  const toSave = options?.key === draftKey ? planOptions : undefined
   const changing = useRef('')
   const [unresolved, pendingResearch] = useState('')
   const [restored, restore] = useState('')
@@ -255,18 +309,37 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
     )
       return
     changing.current = choiceKey
-    let saved: { mode?: Mode; sourceIds: string[] } = { sourceIds: [] }
+    let saved: { mode?: Mode; sourceIds: string[]; options?: PlanOptions } = { sourceIds: [] }
     try {
       saved = JSON.parse(recordDraft(choiceKey) || 'null') || saved
     } catch {}
     pick(Array.isArray(saved.sourceIds) ? saved.sourceIds : [])
+    const o = saved.options
+    const valid =
+      o &&
+      Array.isArray(o.methods) &&
+      o.methods.length <= 4 &&
+      o.methods.every(
+        (m) =>
+          m &&
+          typeof m.id === 'string' &&
+          typeof m.version === 'string' &&
+          typeof m.title === 'string' &&
+          typeof m.role === 'string' &&
+          typeof m.digest === 'string',
+      ) &&
+      Array.isArray(o.members) &&
+      o.members.length <= 3 &&
+      o.members.every((m) => typeof m === 'string') &&
+      typeof o.deep === 'boolean'
+    chooseOptions(valid && o ? { key: draftKey, options: o } : undefined)
     setMode(saved.mode)
     restore(choiceKey)
   }, [choiceKey, workspaces.isFetching])
   useEffect(() => {
     if (restored === choiceKey && current !== 'example' && current !== 'desk')
-      setDraft(choiceKey, JSON.stringify({ mode, sourceIds: picked }))
-  }, [restored, mode, picked, choiceKey])
+      setDraft(choiceKey, JSON.stringify({ mode, sourceIds: picked, options: toSave }))
+  }, [restored, mode, picked, choiceKey, toSave])
   const [text, change] = useState(() => recordDraft(draftKey))
   const setText = (s: string) => {
     change(s)
@@ -275,7 +348,236 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
   useEffect(() => {
     change(recordDraft(draftKey))
   }, [draftKey])
+  const [temporary, setTemporary] = useState<{ key: string; options: Generation }>()
+  const modelKey = draftKey + ':' + setup.provider + '/' + setup.model
+  const once = temporary?.key === modelKey ? temporary.options : {}
+  const capability = setup.modelCapabilities?.[setup.provider + '/' + setup.model]
+  const summaryModel = setup.preferences?.stageModels?.summary || setup.provider + '/' + setup.model
+  const summaryCaps = setup.modelCapabilities?.[summaryModel]
+  const localTarget = setup.preferences?.allowedLocalModel
+  const [pickedAction, setPickedAction] = useState('')
+  const [firstSection, setFirstSection] = useState<'模型与服务' | '成员与协作' | '数据与维护'>('模型与服务')
+  const [feedbackText, fillFeedback] = useState('')
+  const [connectionsFirst, setConnectionsFirst] = useState(false)
+  const [connection, setConnection] = useState<string>()
+  const [contact, setContact] = useState<{ initial: 'task' | 'sister'; member?: string }>({ initial: 'task' })
+  useLocale()
+  useEffect(() => {
+    const permit = status.data?.preferences
+    void window.misakaDesktop
+      ?.updates?.('network', !permit || permit.localOnly || permit.allowedLocalModel ? 'off' : 'on')
+      .catch(() => {})
+  }, [w, status.data])
+  async function accessProject(kind: 'links' | 'feedback' | 'team') {
+    if (lock.current || uploading) return
+    lock.current = true
+    try {
+      await ensureWorkspace()
+      show(kind)
+    } catch (e) {
+      notice(err(e), true)
+    } finally {
+      lock.current = false
+    }
+  }
+  function chooseAction(item: Item, remaining: string) {
+    const key = item.id
+    if (remaining !== text) setText(remaining)
+    if (key.startsWith('read.')) {
+      void openDesk({ readAction: key.slice(5), sourceIds: picked, sourceId: picked[0], question: remaining })
+      return
+    }
+    switch (key) {
+      case 'extract':
+        setMode('extract')
+        configure({ methods: [], members: [], deep: false })
+        break
+      case 'chat':
+        setMode('input')
+        configure({ members: [], deep: false })
+        break
+      case 'research':
+      case 'research.deep':
+        setMode('research')
+        configure({ deep: key.endsWith('deep') })
+        break
+      case 'research.graph':
+        if (!selection.length) {
+          show('library')
+          break
+        }
+        if (selectedMethods.length || selectedMembers.length) {
+          notice('并行研究独立选择协作者。请先移除已选方法和成员。', true)
+          break
+        }
+        if (blocked) {
+          notice('请核对材料和项目隐私设置。', true)
+          break
+        }
+        show('graph')
+        break
+      case 'doc.add':
+        addFiles()
+        break
+      case 'doc.list':
+        show('library')
+        break
+      case 'material': {
+        const doc = docs.find((d) => d.id === item.value)
+        if (doc) toggle(doc)
+        break
+      }
+      case 'project': {
+        const p = projects.find((p) => p.id === item.value)
+        if (p) switchProject(p)
+        break
+      }
+      case 'run':
+        void openDesk({ runId: item.value })
+        break
+      case 'sister':
+      case 'task':
+        setContact({ initial: key, member: item.value })
+        void accessProject('team')
+        break
+      case 'member': {
+        const name = item.value!
+        if (!selectedMembers.includes(name) && selectedMembers.length >= 3) {
+          notice('一份研究计划最多选择 3 名成员。', true)
+          break
+        }
+        configure({
+          members: selectedMembers.includes(name)
+            ? selectedMembers.filter((m) => m !== name)
+            : [...selectedMembers, name],
+        })
+        setMode('research')
+        break
+      }
+      case 'method': {
+        const m = item.method!
+        if (item.value === 'research') {
+          configure({ methods: [m], members: m.role === '总管' ? selectedMembers : [m.role] })
+          setMode('research')
+          break
+        }
+        const list = selectedMethods.some((k) => k.id === m.id)
+          ? selectedMethods.filter((k) => k.id !== m.id)
+          : [...selectedMethods, m]
+        if (list.length > 4) {
+          notice('一次对话最多组合 4 种方法。', true)
+          break
+        }
+        configure({ methods: list })
+        if (selectedMode === 'extract') setMode('input')
+        break
+      }
+      case 'doc.verify':
+        if (!selection.length) {
+          show('library')
+          break
+        }
+        setPickedAction(key)
+        show('native')
+        break
+      case 'read':
+        void openDesk({ sourceId: picked[0], sourceIds: picked })
+        break
+      case 'research.history':
+        show('studies')
+        break
+      case 'search.all':
+        show('global')
+        break
+      case 'board':
+        show('manage')
+        break
+      case 'links':
+        void accessProject('links')
+        break
+      case 'feedback':
+        fillFeedback(credentialInDraft(remaining) ? '' : remaining)
+        void accessProject('feedback')
+        break
+      case 'skill':
+      case 'bundles':
+        void accessProjectForBundles()
+        break
+      case 'market':
+        void market()
+        break
+      case 'connection':
+      case 'connections':
+        void market(true, item.value)
+        break
+      case 'models':
+      case 'thinking':
+      case 'model.presets':
+      case 'team':
+      case 'settings':
+      case 'maintenance':
+        setFirstSection(
+          key === 'team' || key === 'model.presets'
+            ? '成员与协作'
+            : key === 'maintenance'
+              ? '数据与维护'
+              : '模型与服务',
+        )
+        show('settings')
+        break
+      case 'session.new':
+        newSession()
+        break
+      case 'session.resume':
+        show('search')
+        break
+      case 'session.organize':
+        show('conversationCard')
+        break
+      case 'session.usage':
+        show('context')
+        break
+      case 'session.copy': {
+        const last = [...msg].reverse().find((m) => m.role === 'assistant')
+        if (last) copy(last.text)
+        else notice('尚无回复。')
+        break
+      }
+      case 'appearance':
+        show('appearance')
+        break
+      case 'help':
+        tutorial()
+        break
+      default:
+        if (key.startsWith('session.') && active) {
+          setPickedAction(key)
+          show('native')
+        }
+    }
+  }
+  async function accessProjectForBundles() {
+    if (lock.current || uploading) return
+    lock.current = true
+    try {
+      await ensureWorkspace()
+      show('bundles')
+    } catch (e) {
+      notice(err(e), true)
+    } finally {
+      lock.current = false
+    }
+  }
   const target = JSON.stringify([
+    selectedMethods,
+    text,
+    summaryModel,
+    summaryCaps?.fingerprint,
+    setup.preferences?.stageGeneration?.summary,
+    localTarget,
+    once,
+    capability?.fingerprint,
+    setup.preferences?.generationSettings,
     w,
     active?.id,
     active?.revision,
@@ -286,12 +588,18 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
     selection.map((d) => d.name),
     selectedMode,
   ])
-  const blocked = selection.some((d) => desk.data?.localOnly?.includes(d.id))
+  const blocked =
+    !!setup.preferences?.localOnly ||
+    !!(localTarget && (localTarget !== setup.provider + '/' + setup.model || localTarget !== summaryModel)) ||
+    selection.some((d) => desk.data?.localOnly?.includes(d.id))
   const handoffChanged = consent !== target || !setup.configured || !!setupIssue || blocked
   const inExample = current === 'example'
   const title = inExample
     ? examples[sampleIndex]?.title
-    : active?.title || studies.find((s) => s.id === focused.id)?.question || ''
+    : (active && cards.get(active.id).title) ||
+      active?.title ||
+      studies.find((s) => s.id === focused.id)?.question ||
+      ''
   const msg = inExample ? samples(sampleIndex) : active?.messages || []
   const [multi, setMulti] = useState(false)
   const [outline, setOutline] = useState<HTMLDivElement | null>(null)
@@ -333,7 +641,10 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
   const openSession = (id: string) => setView({ kind: 'session', id })
   const openRun = (id: string) => setView({ kind: 'study', id })
   const newSession = () => {
-    if (current === 'home') pick([])
+    if (current === 'home') {
+      pick([])
+      chooseOptions(undefined)
+    }
     setView(home)
     requestAnimationFrame(() => document.querySelector('textarea')?.focus())
   }
@@ -344,6 +655,24 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
     setView(home, 'reset')
   }
   const settings = () => show(!caps('setup') ? 'demo' : 'settings')
+  const tutorial = () => {
+    close()
+    void openDesk({ tutorial: true })
+  }
+  const market = async (toConnections = false, connectionId?: string) => {
+    if (!caps('market') || lock.current || uploading) return
+    lock.current = true
+    try {
+      await ensureWorkspace()
+      setConnectionsFirst(toConnections)
+      setConnection(connectionId)
+      show('market')
+    } catch (e) {
+      notice(err(e), true)
+    } finally {
+      lock.current = false
+    }
+  }
   const addFiles = () => (!caps('reading') ? show('demo') : drawer.current?.click())
   function read(source: string, page: number, anchor?: TextAnchor) {
     look({ source, page, anchor, back: modal === 'library' })
@@ -361,7 +690,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
     setDraft(draftKey, '')
     setDraft(
       choiceKey.replace('choice:new:', 'choice:' + p.id + ':'),
-      JSON.stringify({ mode, sourceIds: picked }),
+      JSON.stringify({ mode, sourceIds: picked, options: toSave }),
     )
     setDraft(choiceKey, '')
     choose(p.id)
@@ -546,7 +875,20 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
             revision: s.revision,
             text: body,
             sourceIds,
-            ...(action === 'input' ? { expectedModel: setup.model, expectedProvider: setup.provider } : {}),
+            ...(action === 'input'
+              ? {
+                  ...(selectedMethods.length ? { methods: selectedMethods } : {}),
+                  expectedModel: setup.model,
+                  expectedProvider: setup.provider,
+                  ...(capability && caps('modelControls')
+                    ? {
+                        generationSettings: once,
+                        expectedFingerprint: capability.fingerprint,
+                        expectedSummaryFingerprint: summaryCaps?.fingerprint,
+                      }
+                    : {}),
+                }
+              : {}),
           }),
         receiptFor,
       )
@@ -587,6 +929,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           checkTurn('')
           setResume('')
           if (r.status === 'completed') {
+            chooseOptions(undefined)
             setDraft(draftKey, '')
             change('')
           } else {
@@ -647,7 +990,31 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
       return
     }
     if (selectedMode === 'research') {
-      await openDesk({ question: text, sourceId: selection[0]?.id })
+      if (selection.length !== picked.length) {
+        notice('有材料尚未加载或已变更，请核对材料库。', true)
+        return
+      }
+      if (selectedMethods.length > 1) {
+        notice('方法组合用于对话。研究计划请选一种方法。', true)
+        return
+      }
+      await openDesk({
+        question: text,
+        sourceId: selection[0]?.id,
+        sourceIds: picked,
+        planSeed: {
+          mode: deep ? 'deep' : undefined,
+          members: selectedMembers.length ? selectedMembers : undefined,
+          method: selectedMethods[0],
+        },
+      })
+      return
+    }
+    if (
+      selectedMode === 'input' &&
+      (selectedMembers.length || selectedMethods.some((m) => m.role !== '总管'))
+    ) {
+      notice('已指定研究成员，请使用新建研究。', true)
       return
     }
     if (!caps('sessions')) {
@@ -663,7 +1030,12 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
       return
     }
     if (selectedMode === 'input' && blocked) {
-      notice('所选材料中有仅限本机阅读的文件。请取消选择，或改用本地检索。', true)
+      notice(
+        localTarget && !setup.preferences?.localOnly
+          ? '此项目仅可使用指定本机模型。请核对对话、压缩摘要模型与材料权限。'
+          : '项目或所选材料仅限本机阅读。请核对权限，或改用本地检索。',
+        true,
+      )
       return
     }
     if (selection.length !== picked.length) {
@@ -690,7 +1062,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
         setDraft('draft:' + wid + ':session:' + s.id, draft)
         setDraft(
           'choice:' + wid + ':session:' + s.id,
-          JSON.stringify({ mode: selectedMode, sourceIds: picked }),
+          JSON.stringify({ mode: selectedMode, sourceIds: picked, options: toSave }),
         )
         setDraft(draftKey, '')
         setDraft('draft:' + wid + ':home:', '')
@@ -701,6 +1073,9 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
       // Completion is reconciled against the originating session's receipt.
       // Navigation can change which draft is on screen before this resolves.
       await command(s, selectedMode, draft, picked)
+      if (selectedMode === 'input') {
+        setTemporary(undefined)
+      }
     } catch (e) {
       notice(err(e), true)
       if (s) await refresh(paths.session(s.id), paths.sessions(s.workspaceId))
@@ -769,6 +1144,9 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           sourceIds: ids,
         }),
       )
+      void cards
+        .save(next.id, { parent: active.id })
+        .catch(() => notice('对话已创建，分支关系未保存。', true))
       openSession(next.id)
       void refresh(paths.sessions(w))
       focusComposer()
@@ -817,10 +1195,44 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
       {!posting && (
         <>
           <Composer
+            key={draftKey}
+            commands={
+              caps('actions')
+                ? {
+                    workspace: w,
+                    session: active,
+                    docs,
+                    runs: deskRuns,
+                    projects,
+                    setup,
+                    ...planOptions,
+                    onSelect: chooseAction,
+                  }
+                : undefined
+            }
+            history={active?.messages
+              .filter(
+                (m) =>
+                  m.role === 'user' &&
+                  !m.sourceIds?.length &&
+                  m.mode !== 'extract' &&
+                  !credentialInDraft(m.text),
+              )
+              .map((m) => m.text)
+              .slice(-30)}
             text={text}
             setText={setText}
             mode={selectedMode}
-            setMode={setMode}
+            setMode={(next) => {
+              if (next === 'extract') configure({ methods: [], members: [], deep: false })
+              if (next === 'input')
+                configure({
+                  members: [],
+                  deep: false,
+                  methods: selectedMethods.filter((m) => m.role === '总管'),
+                })
+              setMode(next)
+            }}
             docs={selection}
             onRemove={(id) => pick(picked.filter((x) => x !== id))}
             onSend={() => void send()}
@@ -836,14 +1248,21 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           />
           {!demo && (
             <div className="writing-tools">
+              {selectedMode === 'input' && caps('modelControls') && (
+                <QuickControls
+                  setup={setup}
+                  value={once}
+                  onChange={(options) => setTemporary({ key: modelKey, options })}
+                />
+              )}
               <button disabled={busy || awaitingReceipt || !!resume} onClick={() => show('methods')}>
                 <ListFilter />
-                方法与工具
+                {tr('方法与工具')}
               </button>
               {active && (
                 <button onClick={() => show('context')}>
                   <SlidersVertical />
-                  上下文与费用
+                  {tr('上下文与费用')}
                 </button>
               )}
               <div className="grow" />
@@ -853,11 +1272,11 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
                     setText('')
                     focusComposer()
                   }}
-                  title="清空草稿"
-                  aria-label="清空草稿"
+                  title={tr('清空草稿')}
+                  aria-label={tr('清空草稿')}
                 >
                   <Trash2 />
-                  <span>清空草稿</span>
+                  <span>{tr('清空草稿')}</span>
                 </button>
               )}
             </div>
@@ -890,7 +1309,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           }}
         >
           <GitBranch />
-          另开对话
+          {tr('另开对话')}
         </button>
       )
     )
@@ -924,7 +1343,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
     >
       <input
         type="file"
-        aria-label="导入文件"
+        aria-label={tr('导入文件')}
         hidden
         multiple
         accept=".pdf,.txt,.md"
@@ -935,45 +1354,47 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
         }}
       />
       <AppBar
+        project={project === empty ? tr(project.name) : project.name}
+        work={current === 'desk' ? tr('共读与研究') : title || tr('工作台')}
         folded={narrow ? !nav : fold}
         toggle={sidebar}
         back={history.back.length ? () => setView(history.back.at(-1)!, 'back') : undefined}
         forward={history.forward.length ? () => setView(history.forward.at(-1)!, 'forward') : undefined}
       >
-        <Menu label="文件">
+        <Menu label={tr('文件')}>
           <button onClick={newSession}>
             <SquarePen />
-            新对话
+            {tr('新对话')}
           </button>
           <button onClick={goProject}>
             <FolderPlus />
-            新建项目
+            {tr('新建项目')}
           </button>
           <button onClick={addFiles}>
             <FilePlus2 />
-            导入材料
+            {tr('导入材料')}
           </button>
           <button onClick={() => show('library')}>
             <LibraryBig />
-            材料库
+            {tr('材料库')}
           </button>
           {msg.length > 0 && (
             <button onClick={exportNote}>
               <Download />
-              导出笔记
+              {tr('导出笔记')}
             </button>
           )}
         </Menu>
-        <Menu label="研究">
+        <Menu label={tr('研究')}>
           {supportsDesk && (
             <button onClick={() => openDesk()}>
               <BookOpen />
-              共读与研究
+              {tr('共读与研究')}
             </button>
           )}
           <button onClick={() => show('studies')}>
             <History />
-            研究历史
+            {tr('研究历史')}
           </button>
           <button onClick={() => show('inbox')}>
             <Inbox />
@@ -981,17 +1402,17 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           </button>
           <button onClick={() => openExample(0)}>
             <BookOpen />
-            探索示例
+            {tr('探索示例')}
           </button>
         </Menu>
-        <Menu label="视图">
+        <Menu label={tr('视图')}>
           <button onClick={appearance}>
             <Palette />
-            外观与主题
+            {tr('外观与主题')}
           </button>
           <button onClick={sidebar}>
             <SlidersHorizontal />
-            切换侧栏
+            {tr('切换侧栏')}
           </button>
           {layout && (
             <button onClick={() => selectLayout(!comparing)}>
@@ -1002,46 +1423,52 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           {!demo && (
             <button onClick={browser}>
               <Globe />
-              在浏览器中打开
+              {tr('在浏览器中打开')}
             </button>
           )}
         </Menu>
-        <Menu label="设置">
+        <Menu label={tr('设置')}>
+          {caps('market') && <button onClick={() => void market()}>{tr('插件市场')}</button>}
+          {caps('drafts') && <button onClick={() => show('manage')}>{tr('项目与待办')}</button>}
+          {supportsDesk && <button onClick={tutorial}>{tr('互动教程')}</button>}
           <button onClick={settings}>
             <Cog />
-            模型设置
+            {tr('模型设置')}
           </button>
           <button onClick={appearance}>
             <Palette />
-            外观与主题
+            {tr('外观与主题')}
           </button>
           <button onClick={() => show('tips')}>
             <HelpCircle />
-            使用指南
+            {tr('使用指南')}
           </button>
         </Menu>
       </AppBar>
-      {nav && <button className="shade" aria-label="收起导航" onClick={() => setNav(false)} />}
-      <nav className="side" aria-label="项目与对话">
+      {nav && <button className="shade" aria-label={tr('收起导航')} onClick={() => setNav(false)} />}
+      <nav className="side" aria-label={tr('项目与对话')}>
         <div className="side-head">
           <button className="new" onClick={newSession}>
             <SquarePen />
-            新对话
+            {tr('新对话')}
           </button>
           <div className="grow" />
+          {caps('projectSearch') && (
+            <Tool icon={Compass} label={tr('跨项目搜索')} action={() => show('global')} />
+          )}
           <Tool icon={Search} label="搜索 (Ctrl K)" action={openSearch} />
-          <Tool icon={LibraryBig} label="材料库" action={() => show('library')} />
+          <Tool icon={LibraryBig} label={tr('材料库')} action={() => show('library')} />
         </div>
         <div className="navscroll" key={w}>
           <div className="label">
-            项目
+            {tr('项目')}
             <div className="grow" />
             <button onClick={goProject}>
               <FolderPlus />
-              新建项目
+              {tr('新建项目')}
             </button>
           </div>
-          {(projects.length ? projects : [empty]).map((p) => (
+          {(projects.length ? projects.filter((p) => !p.archived || p.id === w) : [empty]).map((p) => (
             <button
               key={p.id}
               className="navrow project"
@@ -1050,20 +1477,32 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
             >
               {p.id === w ? <ChevronDown /> : <ChevronRight />}
               <ProjectFolder />
-              <span>{p.name}</span>
+              <span>{p === empty ? tr(p.name) : p.name}</span>
             </button>
           ))}
+          {caps('market') && current !== 'home' && (
+            <button className="navrow" onClick={() => void market()}>
+              <Compass />
+              {tr('插件市场')}
+            </button>
+          )}
+          {caps('drafts') && w && current !== 'home' && (
+            <button className="navrow" onClick={() => show('manage')}>
+              <Inbox />
+              {tr('项目与待办')}
+            </button>
+          )}
           {supportsDesk && current !== 'home' && current !== 'desk' && (
             <button className="navrow" onClick={() => openDesk()}>
               <BookOpen />
-              共读与研究
+              {tr('共读与研究')}
             </button>
           )}
           <div className="label">
-            最近
+            {tr('最近')}
             <div className="grow" />
-            <Tool label="新建对话" icon={Plus} action={newSession} />
-            <Tool label="全部对话" icon={Ellipsis} action={openSearch} />
+            <Tool label={tr('新建对话')} icon={Plus} action={newSession} />
+            <Tool label={tr('全部对话')} icon={Ellipsis} action={openSearch} />
           </div>
           {recentChats.slice(0, 18).map((s) => (
             <button
@@ -1074,11 +1513,14 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
               onClick={() => openSession(s.id)}
             >
               <MessageCircle />
-              <span>{s.title}</span>
+              <span>
+                {cards.get(s.id).pinned ? '置顶 · ' : ''}
+                {s.title}
+              </span>
             </button>
           ))}
           {!recentChats.length && (
-            <p className="empty-nav">{sessions.length ? '最近的对话已归档' : '还没有会话'}</p>
+            <p className="empty-nav">{tr(sessions.length ? '最近的对话已归档' : '还没有会话')}</p>
           )}
           {!!pending && (
             <button className="navrow pending" onClick={() => show('inbox')}>
@@ -1089,7 +1531,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           {current === 'study' && <div ref={setOutline} />}
           {(deskRuns.length > 0 || studies.length > 0) && current !== 'study' && (
             <>
-              <div className="label">最近研究</div>
+              <div className="label">{tr('最近研究')}</div>
               {deskRuns.slice(0, 4).map((run) => (
                 <button
                   key={run.id}
@@ -1119,7 +1561,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           >
             <summary>
               <ChevronRight />
-              探索示例
+              {tr('探索示例')}
             </summary>
             {examples.map((ex, i) => {
               const ExampleIcon = examplesIcons[i] || BookOpen
@@ -1131,7 +1573,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
                   onClick={() => openExample(i)}
                 >
                   <ExampleIcon />
-                  <span>{ex.title}</span>
+                  <span>{tr(ex.title)}</span>
                 </button>
               )
             })}
@@ -1140,14 +1582,14 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
         <div className="navfoot">
           <button onClick={demo ? appearance : settings}>
             <Cog />
-            设置
+            {tr('设置')}
           </button>
           <div className="grow" />
           <button onClick={() => show('studies')}>
             <History />
-            研究历史
+            {tr('研究历史')}
           </button>
-          <Tool icon={HelpCircle} label="使用指南" action={() => show('tips')} />
+          <Tool icon={HelpCircle} label={tr('使用指南')} action={() => show('tips')} />
         </div>
       </nav>
       <div className="bodyarea">
@@ -1155,27 +1597,44 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           {current === 'desk' ? (
             <button className="page-title" onClick={() => setView(home)}>
               <ArrowLeft />
-              <span>返回工作台</span>
+              <span>{tr('返回工作台')}</span>
             </button>
           ) : (
-            <button className="page-title" onClick={openSearch} title="搜索对话">
+            <button className="page-title" onClick={openSearch} title={tr('搜索对话')}>
               <MessageSquareText />
-              <span>{title || '新对话'}</span>
+              <span>{title || tr('新对话')}</span>
             </button>
           )}
           <div className="grow" />
           {layout && <LayoutSwitch multi={comparing} set={selectLayout} />}
-          {msg.length > 0 && <Tool icon={Download} label="导出笔记" action={exportNote} />}
-          <Tool icon={Palette} label="外观与主题" action={appearance} />
-          <Tool icon={Settings2} label="模型设置" action={settings} />
+          {msg.length > 0 && <Tool icon={Download} label={tr('导出笔记')} action={exportNote} />}
+          {caps('feedback') && (
+            <FeedbackButton
+              w={w}
+              open={() => {
+                fillFeedback('')
+                void accessProject('feedback')
+              }}
+              allowed={!!setup.preferences && !setup.preferences.localOnly && !localTarget}
+            />
+          )}
+          <LanguagePicker />
+          <Tool icon={Palette} label={tr('外观与主题')} action={appearance} />
+          <Tool icon={Settings2} label={tr('模型设置')} action={settings} />
           <span className="divider" />
-          <Menu label="更多" icon={Ellipsis} align="right">
+          <Menu label={tr('更多')} icon={Ellipsis} align="right">
             {active && (
               <>
                 <button onClick={() => show('context')}>
                   <SlidersVertical />
-                  上下文与费用
+                  {tr('上下文与费用')}
                 </button>
+                {caps('drafts') && (
+                  <button onClick={() => show('conversationCard')}>
+                    <GitBranch />
+                    整理对话与分支
+                  </button>
+                )}
                 <button onClick={() => changeArchive(active.id)}>
                   {archive.ids.has(active.id) ? <ArchiveRestore /> : <Archive />}
                   {archive.ids.has(active.id) ? '恢复此对话' : '归档此对话'}
@@ -1184,15 +1643,15 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
             )}
             <button onClick={openSearch}>
               <Search />
-              搜索与归档
+              {tr('搜索与归档')}
             </button>
             <button onClick={() => show('projects')}>
               <FolderOpen />
-              切换项目
+              {tr('切换项目')}
             </button>
             <button onClick={() => show('library')}>
               <LibraryBig />
-              材料库
+              {tr('材料库')}
             </button>
             <button onClick={() => show('inbox')}>
               <Inbox />
@@ -1201,23 +1660,23 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
             {!demo && (
               <button onClick={browser}>
                 <Globe />
-                在浏览器中打开
+                {tr('在浏览器中打开')}
               </button>
             )}
             <button onClick={() => show('tips')}>
               <HelpCircle />
-              使用指南
+              {tr('使用指南')}
             </button>
-            <small>{demo ? '离线预览' : live ? '本机服务已连接' : '正在重连'}</small>
+            <small>{tr(demo ? '离线预览' : live ? '本机服务已连接' : '正在重连')}</small>
           </Menu>
         </header>
         <div className="view">
           <main>
             {unresolved && (
               <div className="warning">
-                上次研究启动状态待核对。
+                {tr('上次研究启动状态待核对。')}
                 <button className="secondary" onClick={() => show('studies')}>
-                  查看研究任务
+                  {tr('查看研究任务')}
                 </button>
                 <button
                   className="secondary"
@@ -1226,7 +1685,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
                     pendingResearch('')
                   }}
                 >
-                  已核对
+                  {tr('已核对')}
                 </button>
               </div>
             )}
@@ -1242,12 +1701,12 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
                 <div className="welcome-card">
                   <MisakaLogo size={60} className="welcome-logo" />
                   <h1>
-                    欢迎使用 <span>Misaka-Agent</span>
+                    {tr('欢迎使用')} <span>Misaka-Agent</span>
                   </h1>
                   <div className="prompt">
                     <button className="project-picker" onClick={() => show('projects')}>
                       <ProjectFolder />
-                      <span>{project.name}</span>
+                      <span>{project === empty ? tr(project.name) : project.name}</span>
                       <ChevronDown />
                     </button>
                     {composer}
@@ -1257,18 +1716,24 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
                       <button
                         className="desk-launch"
                         disabled={busy || uploading}
-                        aria-label="共读与研究"
-                        onClick={() => openDesk(selection.length ? { sourceId: selection[0].id } : {})}
+                        aria-label={tr('共读与研究')}
+                        onClick={() =>
+                          openDesk(
+                            selection.length
+                              ? { sourceId: selection[0].id, sourceIds: selection.map((d) => d.id) }
+                              : {},
+                          )
+                        }
                       >
                         <BookOpen />
                         <span>
-                          共读与研究
+                          {tr('共读与研究')}
                           <small>
                             {selection.length
                               ? '从「' + selection[0].name + '」开始阅读'
                               : deskRuns.length
-                                ? '回到项目，查阅批注、进度和稿件'
-                                : '打开原文，做批注、拟计划，核对引文并改稿'}
+                                ? tr('回到项目，查阅批注、进度和稿件')
+                                : tr('打开原文，做批注、拟计划，核对引文并改稿')}
                           </small>
                         </span>
                         <ChevronRight />
@@ -1276,10 +1741,28 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
                       {!setup.configured && caps('setup') && (
                         <button className="text-btn setup-entry" onClick={settings}>
                           <Settings2 />
-                          接入模型
+                          {tr('接入模型')}
                         </button>
                       )}
                     </section>
+                  )}
+                  {caps('projectLinks') && (
+                    <button className="text-btn connect-existing" onClick={() => void accessProject('links')}>
+                      <FolderOpen size={15} />
+                      {tr('连接已有 CLI 项目')}
+                    </button>
+                  )}
+                  {supportsDesk && (
+                    <StartHere
+                      w={w}
+                      docs={docs}
+                      desk={desk.data}
+                      open={openDesk}
+                      upload={addFiles}
+                      tutorial={tutorial}
+                      market={caps('market') ? market : undefined}
+                      manage={caps('drafts') ? () => show('manage') : undefined}
+                    />
                   )}
                   <button className="small-sample" onClick={() => openExample(0)}>
                     <BookOpen />
@@ -1295,7 +1778,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
                 <div className="row">
                   <Alert text={err(desk.error)} />
                   <button className="secondary" onClick={() => desk.refetch()}>
-                    重新连接
+                    {tr('重新连接')}
                   </button>
                 </div>
               ) : !desk.data || sources.isLoading || !w || w !== focused.id ? (
@@ -1303,18 +1786,22 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
               ) : (
                 <>
                   {(desk.error || sources.error) && <Alert text={err(desk.error || sources.error)} />}
-                  <ResearchDesk
-                    key={w + ':' + (deskLaunch.runId || '')}
-                    w={w}
-                    desk={desk.data}
-                    docs={docs}
-                    setup={setup}
-                    read={read}
-                    notice={notice}
-                    launch={deskLaunch}
-                    upload={addFiles}
-                    settings={settings}
-                  />
+                  <PrivateCopies w={w} enabled={caps('drafts')}>
+                    <ResearchDesk
+                      capabilities={hello.capabilities}
+                      settingsPath={settingsPath}
+                      key={w + ':' + (deskLaunch.runId || '') + ':' + String(deskLaunch.tutorial)}
+                      w={w}
+                      desk={desk.data}
+                      docs={docs}
+                      setup={setup}
+                      read={read}
+                      notice={notice}
+                      launch={deskLaunch}
+                      upload={addFiles}
+                      settings={settings}
+                    />
+                  </PrivateCopies>
                 </>
               )
             ) : current === 'study' ? (
@@ -1368,10 +1855,13 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
                             Misaka Agent {m.mode === 'extract' && <small>本地检索 · 原文摘录</small>}
                           </div>
                           <RichText text={m.text} sources={m.sourceIds} onRead={read} />
+                          {(m as { contextUsage?: ContextUsage[] }).contextUsage?.map((value, n) => (
+                            <UsageLine key={n} value={value} />
+                          ))}
                           <button
                             className="icon copy"
-                            title="复制内容"
-                            aria-label="复制内容"
+                            title={tr('复制内容')}
+                            aria-label={tr('复制内容')}
                             onClick={() => copy(m.text)}
                           >
                             <Clipboard />
@@ -1435,7 +1925,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
                             setResume('')
                           }}
                         >
-                          我已核对
+                          {tr('我已核对')}
                         </button>
                       </div>
                     )}
@@ -1448,11 +1938,13 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
                           <FileText />
                           {d.name}
                           <div className="grow" />
-                          <span>第 {d.page} 页</span>
+                          <span>
+                            第 {d.page} {tr('页')}
+                          </span>
                         </div>
                         <blockquote>{d.text}</blockquote>
                         <button className="text-btn" onClick={() => read(sample(sampleIndex, i), d.page)}>
-                          查看原文
+                          {tr('查看原文')}
                           <ArrowRight />
                         </button>
                       </article>
@@ -1461,13 +1953,13 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
                 {inExample ? (
                   <div className="example-actions">
                     <button className="secondary" onClick={newSession}>
-                      返回工作台
+                      {tr('返回工作台')}
                     </button>
                     <button
                       className="primary"
                       onClick={() => openExample((sampleIndex + 1) % examples.length)}
                     >
-                      下一个示例
+                      {tr('下一个示例')}
                       <ArrowRight />
                     </button>
                   </div>
@@ -1493,14 +1985,155 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           )}
         </div>
       </div>
+      {modal === 'native' && (
+        <ActionCard
+          key={draftKey}
+          action={pickedAction}
+          w={w}
+          docs={selection}
+          session={active}
+          text={text}
+          close={close}
+          read={read}
+          open={(sid) => {
+            if (sid !== active?.id) {
+              if (active)
+                void cards.save(sid, { parent: active.id }).catch(() => notice('未保存分支关系。', true))
+              openSession(sid)
+            }
+          }}
+          markdown={exportNote}
+          carry={async (value) => {
+            if (!active) return
+            const next = await api.post<Session>('/sessions', {
+              workspaceId: w,
+              title: ('摘要 · ' + active.title).slice(0, 120),
+            })
+            setDraft('draft:' + w + ':session:' + next.id, value)
+            await refresh(paths.sessions(w))
+            openSession(next.id)
+          }}
+        />
+      )}
+      {modal === 'team' && w && (
+        <TeamBoard
+          key={w}
+          w={w}
+          setup={setup}
+          initial={contact.initial}
+          member={contact.member}
+          question={text}
+          close={close}
+        />
+      )}
+      {modal === 'global' && (
+        <GlobalSearch
+          projects={projects}
+          close={close}
+          go={(r) => {
+            const project = projects.find((p) => p.id === r.workspace)
+            if (!project || busy || uploading) return
+            switchProject(project)
+            if (r.session) {
+              setView({ kind: 'session', id: r.session }, 'reset')
+              return
+            }
+            if (r.source || r.run) {
+              setDeskLaunch({
+                sourceId: r.source,
+                note: r.note,
+                page: r.page,
+                runId: r.run,
+                version: r.version,
+              })
+              setView({ kind: 'desk', id: r.workspace }, 'reset')
+            }
+          }}
+        />
+      )}
+      {modal === 'graph' && w && (
+        <ResearchGraph
+          key={w}
+          w={w}
+          setup={setup}
+          materials={selection}
+          question={text}
+          close={close}
+          open={openRun}
+          team={() => {
+            setFirstSection('成员与协作')
+            show('settings')
+          }}
+        />
+      )}
+      {modal === 'feedback' && w && <Feedback initial={feedbackText} key={w} w={w} close={close} />}
+      {modal === 'links' && w && (
+        <LinkedProject workspaceId={w} close={close} modelReady={setup.configured} onModels={settings} />
+      )}
+      {modal === 'bundles' && w && (
+        <Bundles
+          w={w}
+          close={close}
+          initial={selectedMethods}
+          market={() => void market()}
+          use={(methods) => {
+            configure({ methods, members: [], deep: false })
+            setMode('input')
+            close()
+            focusComposer()
+          }}
+        />
+      )}
       {modal === 'appearance' && <Appearance close={close} />}
       {modal === 'settings' && (
-        <Settings
+        <SettingsCenter
+          modelPresets={caps('modelPresets')}
+          chatgptLogin={caps('chatgptLogin')}
+          firstSection={firstSection}
+          workspaceId={w}
+          projectName={project.name}
+          capable={caps('preferences')}
+          onMarketplace={market}
+          onAppearance={appearance}
+          onTutorial={tutorial}
           setup={setup}
           close={close}
           notice={notice}
           onConnected={() => {
             if (mode === undefined && current !== 'desk') setMode('input')
+          }}
+        />
+      )}
+      {modal === 'manage' && (
+        <Projects
+          projects={projects}
+          w={w}
+          close={close}
+          notice={notice}
+          open={(p, rid) => {
+            switchProject(p)
+            if (rid) {
+              setDeskLaunch({ runId: rid })
+              setView({ kind: 'desk', id: p.id }, 'reset')
+            }
+          }}
+        />
+      )}
+      {modal === 'market' && w && (
+        <Marketplace
+          connectionsFirst={connectionsFirst}
+          initialConnection={connection}
+          w={w}
+          close={close}
+          onImport={async (ids) => {
+            await refresh(paths.sources(w), '/workspaces/' + url(w) + '/desk')
+            if (!ids.length) return
+            if (ids.length > 12) {
+              notice('已导入材料，请从材料库选取本次文件。')
+              return
+            }
+            if (current === 'home' || current === 'session') pick(ids)
+            notice('已存入项目材料库。关闭插件市场后可继续阅读。')
           }}
         />
       )}
@@ -1526,7 +2159,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
         />
       )}
       {modal === 'projects' && (
-        <Dialog title="切换项目" close={close}>
+        <Dialog title={tr('切换项目')} close={close}>
           <div className="doclist">
             {(projects.length ? projects : [empty]).map((p) => (
               <button key={p.id} className="result" onClick={() => switchProject(p)}>
@@ -1539,7 +2172,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           <div className="foot">
             <button className="primary" onClick={goProject}>
               <Plus />
-              新建项目
+              {tr('新建项目')}
             </button>
           </div>
         </Dialog>
@@ -1547,14 +2180,28 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
       {modal === 'confirm' && (
         <Dialog title="确认发送给模型" close={close}>
           <p className="explain">
-            接收模型　
+            {tr('接收模型')}　
             <b>
-              {setup.provider}/{setup.model}
+              {modelLabel(setup, setup.provider + '/' + setup.model)}
+              {capability && (
+                <small> · {profileText({ ...setup.preferences?.generationSettings, ...once })}</small>
+              )}
             </b>
           </p>
           {provider?.baseUrl && (
             <p className="explain">
-              接收网关　<bdi>{provider.baseUrl}</bdi>
+              {tr('接收网关')}　<bdi>{capability?.endpoint || provider.baseUrl}</bdi>
+            </p>
+          )}
+          {selectedMethods.length > 0 && (
+            <p className="explain">
+              {tr('使用研究方法')} · {selectedMethods.map((m) => m.title + ' ' + m.version).join(' → ')}
+            </p>
+          )}
+          {summaryCaps && (
+            <p className="explain">
+              需要压缩对话时，摘要由 {modelLabel(setup, summaryModel)} 处理 · {summaryCaps.endpoint} ·{' '}
+              {profileText(setup.preferences?.stageGeneration?.summary || {})}
             </p>
           )}
           <p className="explain">
@@ -1571,14 +2218,14 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           {handoffChanged && <Alert text="模型、会话或材料范围已经变化。请取消后重新核对。" />}
           <div className="foot">
             <button className="secondary" onClick={close}>
-              取消
+              {tr('取消')}
             </button>
             <button
               className="primary"
               disabled={handoffChanged || busy || !live}
               onClick={() => void send(true)}
             >
-              确认发送
+              {tr('确认发送')}
             </button>
           </div>
         </Dialog>
@@ -1591,10 +2238,10 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           <div className="pair">{pairing}</div>
           <div className="foot">
             <button className="secondary" onClick={() => copy(pairing)}>
-              复制配对码
+              {tr('复制配对码')}
             </button>
             <button className="primary" onClick={close}>
-              完成
+              {tr('完成')}
             </button>
           </div>
         </Dialog>
@@ -1609,6 +2256,8 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           openSession={openSession}
           openHome={() => setView(home)}
           studies={studies}
+          notes={desk.data?.notes}
+          openNote={(n) => openDesk({ sourceId: n.sourceId, page: n.page, note: n.id })}
           deskRuns={deskRuns}
           docs={docs}
           openDesk={(id) => void openDesk({ runId: id })}
@@ -1635,6 +2284,19 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           canPlan={supportsDesk}
         />
       )}
+      {modal === 'conversationCard' && active && (
+        <ConversationCard
+          key={active.id}
+          session={active}
+          cards={cards}
+          open={openSession}
+          close={close}
+          outline={() => {
+            setBranch({ role: 'user', text: localOutline(active.messages), sourceIds: [] })
+            show('branch')
+          }}
+        />
+      )}
       {modal === 'branch' && branch && (
         <BranchDialog message={branch} docs={docs} close={close} create={createBranch} busy={busy} />
       )}
@@ -1644,7 +2306,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           session={active}
           selection={selection}
           setup={setup}
-          project={project.name}
+          project={project === empty ? tr(project.name) : project.name}
           mode={selectedMode}
         />
       )}
@@ -1662,7 +2324,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           {plans.map((a) => (
             <button className="result" key={a.id} onClick={() => openDesk({ runId: a.id })}>
               <NotebookPen />
-              {a.question}
+              {statuses[a.status]} · {a.question}
             </button>
           ))}
           {approvals.map((a) => (
@@ -1674,7 +2336,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
         </Dialog>
       )}
       {modal === 'studies' && (
-        <Dialog title="研究任务" close={close}>
+        <Dialog title={tr('研究任务')} close={close}>
           {!deskRuns.length && !studies.length && supportsDesk && (
             <p className="explain">
               选择材料，写下问题，Misaka 将先拟定研究计划。你可以逐步审阅、修改计划，最后导出研究报告。
@@ -1706,14 +2368,14 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
             <div className="foot">
               <button className="primary" onClick={() => (demo ? show('demo') : openDesk({ question: '' }))}>
                 <Plus />
-                新建研究
+                {tr('新建研究')}
               </button>
             </div>
           )}
         </Dialog>
       )}
       {modal === 'tips' && (
-        <Dialog title="使用指南" close={close}>
+        <Dialog title={tr('使用指南')} close={close}>
           <div className="tips">
             <h3>1　打开原文</h3>
             <p>打开「共读与研究」试读六页示例，或把 PDF、Markdown、TXT 拖进项目。本地检索和批注无需模型。</p>
@@ -1728,34 +2390,40 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
             </p>
             <h3>4　继续上次的工作</h3>
             <p>
-              按 Ctrl / ⌘ + K 找回草稿与归档对话。Shift + Enter
+              按 Ctrl / ⌘ + K 找回草稿与归档对话。Alt + ↑ / ↓ 在本对话的问题和当前草稿间切换。Shift + Enter
               换行。回答中写的下一条只留在本机，取回后可改写。停止回答只影响本条对话。
             </p>
           </div>
           <p className="hint">
-            Misaka Desktop 0.3.0 内测　·　Agent {hello.agentVersion}　·　{demo ? '离线示例' : '本机连接'}
+            Misaka Desktop {desktopVersion}　·　Agent {hello.agentVersion}　·　
+            {tr(demo ? '离线示例' : '本机连接')}
           </p>
           <div className="foot">
-            <button className="primary" onClick={() => openExample(0)}>
-              体验史料比对
+            {supportsDesk && (
+              <button className="primary" onClick={tutorial}>
+                {tr('开始互动教程')}
+              </button>
+            )}
+            <button className="secondary" onClick={() => openExample(0)}>
+              {tr('体验史料比对')}
               <ArrowRight />
             </button>
           </div>
         </Dialog>
       )}
       {modal === 'demo' && (
-        <Dialog title="离线示例" close={close}>
+        <Dialog title={tr('离线示例')} close={close}>
           <p className="explain">
             这个预览可以查阅三份示例、核对出处并导出笔记。要导入自己的文件或使用模型，请打开桌面应用。
           </p>
           <div className="foot">
             {location.protocol !== 'file:' && (
               <button className="secondary" onClick={exit}>
-                连接本机服务
+                {tr('连接本机服务')}
               </button>
             )}
             <button className="primary" onClick={() => openExample(0)}>
-              查看示例
+              {tr('查看示例')}
             </button>
           </div>
         </Dialog>
@@ -1771,7 +2439,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
           ) : (
             toast?.text
           )}
-          <button aria-label="关闭提示" onClick={() => say(undefined)}>
+          <button aria-label={tr('关闭提示')} onClick={() => say(undefined)}>
             <X size={15} />
           </button>
         </div>

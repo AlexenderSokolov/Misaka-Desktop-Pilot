@@ -17,6 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.exceptions import HTTPException
 
 from misaka.serve.contracts import Identifier
+from misaka.serve.generation import Settings
 
 
 class SessionCommand(BaseModel):
@@ -27,11 +28,23 @@ class SessionCommand(BaseModel):
     revision: int = Field(ge=0)
     text: str = Field(default="", max_length=32000)
     sourceIds: list[Identifier] = Field(default_factory=list, max_length=12)
+    methods: list[dict] | None = Field(default=None, max_length=4)
+    generationSettings: Settings | None = None
+    expectedSummaryFingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    expectedFingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     expectedProvider: str | None = Field(default=None, min_length=1, max_length=128)
     expectedModel: str | None = Field(default=None, min_length=1, max_length=512)
 
     @model_validator(mode="after")
     def validate_payload(self):
+        if self.action != "input" and (self.generationSettings is not None or self.expectedFingerprint or self.expectedSummaryFingerprint):
+            raise ValueError("Only input can change generation options")
+        if self.methods and self.action != "input":
+            raise ValueError("Only chat input can use methods")
+        if self.methods:
+            from .market import Choice
+            for choice in self.methods:
+                Choice.model_validate(choice)
         has_provider = self.expectedProvider is not None
         has_model = self.expectedModel is not None
         if has_provider != has_model or (has_provider and self.action != "input"):
@@ -47,7 +60,10 @@ class SessionCommand(BaseModel):
 
     def digest(self, sid):
         # An old v1 packet without an expected selection keeps its original digest.
-        body = json.dumps([sid, self.model_dump(exclude_none=True)], sort_keys=True, separators=(",", ":"))
+        payload = self.model_dump(exclude_none=True)
+        if self.generationSettings is not None:
+            payload["generationSettings"] = self.generationSettings.model_dump(exclude_unset=True)
+        body = json.dumps([sid, payload], sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(body.encode()).hexdigest()
 
 
@@ -65,6 +81,8 @@ class Ledger:
         self.path = root / "sessions.sqlite"
         with self.db() as db:
             db.executescript("""
+                CREATE TABLE IF NOT EXISTS session_operations(
+                    id TEXT PRIMARY KEY, digest TEXT NOT NULL, result TEXT);
                 CREATE TABLE IF NOT EXISTS sessions(
                     id TEXT PRIMARY KEY, workspaceId TEXT NOT NULL, title TEXT NOT NULL,
                     filename TEXT NOT NULL UNIQUE, updatedAt TEXT NOT NULL,
@@ -110,8 +128,14 @@ class Ledger:
             row = db.execute("""SELECT requests.sid, requests.digest, results.status, results.error
                                 FROM requests LEFT JOIN results USING(id) WHERE requests.id=?""",
                              (request_id,)).fetchone()
-        if not row:
-            return None
+            if not row:
+                operation = db.execute("SELECT * FROM session_operations WHERE id=?", (request_id,)).fetchone()
+                if not operation:
+                    return None
+                if digest:
+                    raise HTTPException(409, "请求编号已用于其他操作。")
+                return json.loads(operation["result"]) if operation["result"] else {
+                    "requestId": request_id, "status": "unknown"}
         if digest and digest != row["digest"]:
             raise HTTPException(409, "请求编号已用于其他操作，请核对原回执。")
         return {"requestId": request_id, "sessionId": row["sid"], "status": row["status"] or "accepted",
@@ -119,6 +143,9 @@ class Ledger:
 
     def record(self, sid, command, refusal=""):
         with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM session_operations WHERE id=?", (command.requestId,)).fetchone():
+                raise HTTPException(409, "请求编号已用于其他操作。")
             cursor = db.execute("INSERT OR IGNORE INTO requests VALUES(?,?,?,?)",
                                 (command.requestId, sid, command.digest(sid), now()))
             if not cursor.rowcount:

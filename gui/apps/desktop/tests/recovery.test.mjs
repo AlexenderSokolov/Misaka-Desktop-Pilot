@@ -125,3 +125,25 @@ test("only supported theme IDs and text sizes persist", t => {
   assert.throws(()=>state.save("misaka:theme","javascript:alert(1)"));
   assert.throws(()=>state.save("misaka:density","extra-large"));
 });
+
+test("bound members and methods persist with old choices while unknown or oversized options are rejected", t => {
+  const { open } = fixture(t);
+  const key = "choice:abc:session:session-32";
+  const legacy = { mode: "research", sourceIds: ["s1"] };
+  const method = { id: "gh-test", role: "总管", version: "1.2.3", title: "史料互证", digest: "a".repeat(64) };
+  const options = { deep: true, members: ["甲","乙","丙"], methods: [method] };
+  const state = open();
+  const encode = options => JSON.stringify({ ...legacy, options });
+  state.save(key, JSON.stringify(legacy));
+  assert.deepEqual(JSON.parse(open().load()[key]), legacy);
+  state.save(key, encode(options));
+  for (const invalid of [
+    null, { ...options, deep: 1 }, { ...options, model: "other" }, { ...options, members: ["a","b","c","d"] },
+    { ...options, members: [1] }, { ...options, methods: Array(5).fill(method) },
+    ...[{extra:true},{digest:"short"},{title:"a".repeat(257)},{id:"../path"},{role:null},{version:""}]
+      .map(changes=>({ ...options, methods:[{ ...method,...changes }] }))
+  ]) assert.throws(() => state.save(key, encode(invalid)));
+  assert.deepEqual(JSON.parse(open().load()[key]), { ...legacy, options });
+  state.save("queuechoice:abc:session:session-32", encode(options));
+  assert.equal(open().load()["queuechoice:abc:session:session-32"], encode(options));
+});

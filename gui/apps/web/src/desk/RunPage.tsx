@@ -1,9 +1,14 @@
+import { tr } from '../locale'
+import { Assignments } from './Assignments'
+import { ResearchTool, toolName } from '../ToolBindings'
+import { profileText } from '../GenerationControls'
 import { useState } from 'react'
 import { LoaderCircle, Play, Square } from 'lucide-react'
 import { Inquiries, Progress, Records, progress } from './Records'
 import { Manuscript } from './Manuscript'
 import { Alert } from '../Panels'
 import {
+  grants,
   allowed,
   deskError,
   excerpt,
@@ -21,7 +26,13 @@ export type RunProps = {
   name: string
   actions: DeskActions
   notice: Notify
-  read: (page: number, anchor?: TextAnchor) => void
+  read: (page: number, anchor?: TextAnchor, source?: string) => void
+  editPlan?: () => void
+  deepen?: () => void
+  sourcePack?: boolean
+  expandable?: boolean
+  warnRemaining?: number
+  onExport?: () => void
   reread: (note: PrivateNote) => void
 }
 
@@ -29,35 +40,61 @@ function Brief({ run, name }: Pick<RunProps, 'run' | 'name'>) {
   return (
     <div className="desk-brief">
       <dl>
-        <dt>研究编号</dt>
+        <dt>{tr('研究编号')}</dt>
         <dd>
           {run.nativeRunId || run.id}
           {run.planVersion && <small className="desk-caption"> · 计划第 {run.planVersion} 版</small>}
         </dd>
-        <dt>材料</dt>
-        <dd>
-          {name}
-          {run.sourceVersion && (
-            <small className="desk-caption" title={run.sourceVersion}>
-              {' '}
-              · 来源版 {run.sourceVersion.slice(0, 8)}
-            </small>
-          )}
-        </dd>
-        <dt>允许查阅</dt>
-        <dd>
-          {pageList(allowed(run))} · 共 {allowed(run).reduce((n, r) => n + r.last - r.first + 1, 0)} 页
-        </dd>
-        <dt>首次选入</dt>
-        <dd>{excerpt(allowed(run))}。总管可查阅全部授权页的文字或选段。</dd>
-        <dt>总管</dt>
+        {run.method && (
+          <>
+            <dt>{tr('研究方法')}</dt>
+            <dd>
+              {run.method.title ?? run.method.id} · {run.method.version} · {run.method.role}
+            </dd>
+          </>
+        )}
+        {grants(run).length > 1 ? (
+          <>
+            <dt>{tr('材料与授权')}</dt>
+            <dd>
+              {grants(run).map((g, i) => (
+                <p key={g.sourceId}>
+                  {tr('材料')} {i + 1} · {g.name} · {pageList(g.ranges)} · 来源版{' '}
+                  {g.sourceVersion?.slice(0, 8)}
+                </p>
+              ))}
+              普通取证先取每份前四个授权页，实际输入见调用记录。
+            </dd>
+          </>
+        ) : (
+          <>
+            <dt>{tr('材料')}</dt>
+            <dd>
+              {name}
+              {run.sourceVersion && (
+                <small className="desk-caption" title={run.sourceVersion}>
+                  {' '}
+                  · 来源版 {run.sourceVersion.slice(0, 8)}
+                </small>
+              )}
+            </dd>
+            <dt>{tr('允许查阅')}</dt>
+            <dd>
+              {pageList(allowed(run))} · 共 {allowed(run).reduce((n, r) => n + r.last - r.first + 1, 0)}{' '}
+              {tr('页')}
+            </dd>
+            <dt>{tr('首次选入')}</dt>
+            <dd>{excerpt(allowed(run))}。总管可查阅全部授权页的文字或选段。</dd>
+          </>
+        )}
+        <dt>{tr('总管')}</dt>
         <dd>
           {run.model}
           {!run.practice && !run.members.length && ' · 单人处理'}
         </dd>
         {run.members.length > 0 && (
           <>
-            <dt>协作者</dt>
+            <dt>{tr('协作者')}</dt>
             <dd>
               {run.members.map((m) => (
                 <p key={m}>
@@ -72,7 +109,7 @@ function Brief({ run, name }: Pick<RunProps, 'run' | 'name'>) {
         )}
         {run.independent && (
           <>
-            <dt>中性主题</dt>
+            <dt>{tr('中性主题')}</dt>
             <dd>
               {run.topic}
               <p className="desk-caption">
@@ -93,17 +130,20 @@ function Brief({ run, name }: Pick<RunProps, 'run' | 'name'>) {
             </dd>
           </>
         )}
-        <dt>共读交接</dt>
+        <dt>{tr('共读交接')}</dt>
         <dd>
           {run.chosen.length > 0 && (
             <p>
-              发给总管{run.members.length > (run.twoReaders ? 2 : Number(run.independent)) && '及普通成员'}
+              {tr('发给总管')}
+              {run.members.length > (run.twoReaders ? 2 : Number(run.independent)) && '及普通成员'}
             </p>
           )}
           {run.chosen.length === 0
             ? '未附私注'
             : run.chosen.map((s) => (
                 <p key={s.noteId + s.part}>
+                  {grants(run).length > 1 &&
+                    '材料 ' + (grants(run).findIndex((g) => g.sourceId === s.sourceId) + 1) + ' · '}
                   第 {s.page} 页 · 私注第 {s.noteVersion} 版 · {s.part === 'text' ? '批注' : '问题'}　
                   {s.value}
                 </p>
@@ -111,19 +151,31 @@ function Brief({ run, name }: Pick<RunProps, 'run' | 'name'>) {
         </dd>
         {!!run.stages?.length && (
           <>
-            <dt>计划步骤</dt>
+            <dt>{tr('计划步骤')}</dt>
             <dd>{run.stages.map((item) => item.by + ' · ' + item.label).join(' → ')}</dd>
           </>
         )}
         {run.limits && run.mode === 'deep' && (
           <>
-            <dt>研究规模</dt>
+            <dt>{tr('研究规模')}</dt>
             <dd>
-              最大深度 {run.limits.max_depth} · 最多 {run.limits.max_nodes} 个节点
+              {tr('最大深度')} {run.limits.max_depth} · 最多 {run.limits.max_nodes} 个节点
             </dd>
           </>
         )}
-        <dt>调用额度</dt>
+        {run.generationResolved && (
+          <>
+            <dt>本版模型参数</dt>
+            <dd>
+              {Object.entries(run.generationResolved).map(([who, config]) => (
+                <p key={who}>
+                  {who} · {profileText(config)} · {config.endpoint}
+                </p>
+              ))}
+            </dd>
+          </>
+        )}
+        <dt>{tr('调用额度')}</dt>
         <dd>
           {run.practice
             ? '本机固定演示 · 0 次模型调用'
@@ -166,7 +218,10 @@ export function RunPage(props: RunProps) {
           {running && <LoaderCircle className="spin" />}
           {statuses[run.status]}
         </span>
-        <span>{run.mode === 'standard' ? '精简' : '深度'}研究</span>
+        <span>
+          {run.mode === 'standard' ? '精简' : '深度'}
+          {tr('研究')}
+        </span>
         <div className="grow" />
         <span className="desk-caption">
           {run.practice
@@ -175,11 +230,32 @@ export function RunPage(props: RunProps) {
         </span>
       </div>
       <h2>{run.question}</h2>
+      {run.outputLanguage && (
+        <p className="desk-caption">
+          {tr('研究输出语言')} · {run.outputLanguage}
+        </p>
+      )}
+      {run.derivedFrom && (
+        <p className="desk-caption">
+          {tr('来源研究')} · {run.derivedFrom}
+        </p>
+      )}
+      {!run.practice && props.deepen && ['done', 'limited'].includes(run.status) && (
+        <button className="secondary" onClick={props.deepen}>
+          {tr('派生深度研究')}
+        </button>
+      )}
+      {run.replacedBy && <p className="desk-caution">已另存修改后的计划，此版不再执行。</p>}
+      {running && !run.practice && run.limit - run.used <= (props.warnRemaining ?? 1) && (
+        <p role="status" className="desk-caution">
+          接近本次调用上限，剩余 {run.limit - run.used} 次。系统不会自动追加额度。
+        </p>
+      )}
       {run.phase && run.phase !== statuses[run.status] && <p className="desk-caption">{run.phase}</p>}
       <Alert text={deskError(run.error)} />
       {!run.versions.length && !!run.pending.length && (
         <div className="desk-caution">
-          <strong>仍待核对</strong>
+          <strong>{tr('仍待核对')}</strong>
           {run.pending.map((item, i) => (
             <p key={i}>{item}</p>
           ))}
@@ -209,11 +285,50 @@ export function RunPage(props: RunProps) {
         <Brief name={name} run={run} />
       ) : (
         <details>
-          <summary>计划与授权范围</summary>
+          <summary>{tr('计划与授权范围')}</summary>
           <Brief name={name} run={run} />
         </details>
       )}
+      {!revoked && run.toolBindings && (
+        <p className="desk-caption">
+          允许提出的工具请求　{run.toolBindings.requires.map(toolName).join('、')}。每次执行前确认。
+        </p>
+      )}
+      {!revoked && run.toolRequest && run.workspaceId && <ResearchTool w={run.workspaceId} run={run} />}
+      {!revoked &&
+        run.toolHistory?.map((op) => (
+          <p key={op.id} className="desk-caption">
+            {op.role} · {toolName(op.tool)} ·{' '}
+            {op.state === 'done'
+              ? '操作已完成'
+              : op.state === 'abandoned'
+                ? '结果未知，已结束等待'
+                : '已拒绝'}
+          </p>
+        ))}
       {!revoked && !planned && <Progress run={run} />}
+      {props.expandable && !revoked && !run.practice && (
+        <Assignments key={run.id} run={run} actions={actions} />
+      )}
+      {!run.practice &&
+        !revoked &&
+        run.allowSupplement != null &&
+        run.stages?.some((s) => s.kind === 'evidence') && (
+          <div className="desk-line desk-caption">
+            {run.allowSupplement
+              ? '定向补证上限为一次，须为余下步骤留足额度。'
+              : '已关闭可选补证，其他工作照常进行。'}
+            {run.allowSupplement && (running || paused) && !run.stages.some((s) => s.readPages) && (
+              <button
+                className="text-btn"
+                disabled={actions.busy}
+                onClick={() => actions.send({ action: 'declineSupplement', runId: run.id })}
+              >
+                拒绝追加补证
+              </button>
+            )}
+          </div>
+        )}
       {paused && waiting && (
         <p className="desk-caution" role="status">
           有请求仍在处理中，请刷新核对后再继续。
@@ -233,40 +348,47 @@ export function RunPage(props: RunProps) {
                 使用本次重读记录的后续研究会一并撤权。已发出的内容无法收回。
               </span>
               <button className="secondary" onClick={() => setRevoking(false)}>
-                取消
+                {tr('取消')}
               </button>
               <button className="secondary" onClick={() => act('revoke')}>
-                确认撤回
+                {tr('确认撤回')}
               </button>
             </>
           ) : (
             <>
               <button className="text-btn" onClick={() => setRevoking(true)}>
-                撤回授权
+                {tr('撤回授权')}
               </button>
               <div className="grow" />
+              {planned && props.editPlan && (
+                <button className="secondary" onClick={props.editPlan}>
+                  {tr('修改计划')}
+                </button>
+              )}
               {planned && (
                 <button className="primary" onClick={() => act('approve')}>
                   <Play />
-                  批准并开始
+                  {tr('批准并开始')}
                 </button>
               )}
               {running && (
                 <button className="secondary" onClick={() => act('stop')}>
                   <Square />
-                  停止研究
+                  {tr('停止研究')}
                 </button>
               )}
               {paused &&
+                !run.toolRequest &&
+                !run.extension &&
                 !waiting &&
                 (available ? (
                   confirmRetry && uncertain ? (
                     <>
                       <button className="secondary" onClick={() => setConfirmRetry(false)}>
-                        暂不继续
+                        {tr('暂不继续')}
                       </button>
                       <button className="primary" onClick={() => act('resume')}>
-                        确认继续
+                        {tr('确认继续')}
                       </button>
                     </>
                   ) : (
@@ -285,7 +407,7 @@ export function RunPage(props: RunProps) {
                       : '剩余额度不足以完成其余 ' + remaining + ' 个步骤。'}
                   </span>
                 ))}
-              {paused && !waiting && run.canClose && (
+              {paused && !run.extension && !run.toolRequest && !waiting && run.canClose && (
                 <button className="secondary" onClick={() => act('close')}>
                   结束研究并取回阶段稿
                 </button>
@@ -297,7 +419,7 @@ export function RunPage(props: RunProps) {
       {!revoked && <Inquiries run={run} actions={actions} read={props.read} />}
       {!revoked && !run.versions.length && !!run.issues.length && (
         <section className="desk-rule">
-          <h3>问题去向</h3>
+          <h3>{tr('问题去向')}</h3>
           {run.issues.map((item, i) => (
             <div className="desk-issue" key={i}>
               <p>

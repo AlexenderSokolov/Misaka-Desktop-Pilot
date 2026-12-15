@@ -16,11 +16,75 @@ export type SetupProvider = ServiceSetup['providers'][number] & {
   baseUrl?: string | null
   credentialEnv?: string | null
   envAvailable?: boolean | null
+  credentialStorage?: 'system' | 'file' | 'external' | 'none'
+  credentialRevision?: string | null
 }
-export type Setup = Omit<ServiceSetup, 'providers'> & { providers: SetupProvider[] }
+export type Generation = { contextWindow?: number | null; maxOutput?: number | null; reasoning?: string }
+export type ModelCapability = {
+  supportsMaxOutputTokens?: boolean
+  contextWindow: number
+  maxOutput: number
+  levels: string[]
+  endpoint: string
+  fingerprint: string
+  researchDefault: string
+  isLocal?: boolean
+}
+export type ContextUsage = {
+  methods?: { id: string; version: string; digest: string }[]
+  breakdown?: Record<string, number>
+  purpose?: string
+  model?: string
+  contextWindow: number
+  maxOutput: number
+  reasoning: string
+  requested: string
+  wireReasoning?: string
+  wireOutput?: number
+  estimatedInput: number
+  reportedInput?: number
+  reportedOutput?: number
+  reportedReasoning?: number
+  reportedCacheRead?: number
+}
+export interface PreferenceValues {
+  generationSettings?: Generation
+  rolesGeneration?: Record<string, Generation>
+  mode: 'standard' | 'deep'
+  limit: number | null
+  localOnly: boolean
+  allowedLocalModel?: string
+  stageModels?: Record<string, string>
+  stageGeneration?: Record<string, Generation>
+  recommendIndependent: boolean
+  model: string
+  roles: Record<string, string>
+  readingSize: 'compact' | 'regular' | 'large'
+  readingFont: 'sans' | 'serif'
+  textWidth: 'compact' | 'regular' | 'wide'
+  terms: string
+  openLast: boolean
+  notify: boolean
+  warnRemaining: number
+  sendKey: 'enter' | 'modified'
+}
+export type Setup = Omit<ServiceSetup, 'providers'> & {
+  providers: SetupProvider[]
+  modelCapabilities?: Record<string, ModelCapability>
+  preferences?: PreferenceValues
+  preferenceScopes?: Record<'app' | 'project', { revision: number; values: Partial<PreferenceValues> }>
+  supportsMigration?: boolean
+  defaults?: string
+}
+export function modelLabel(setup: Setup, ref = '') {
+  const id = ref.split('/', 1)[0]
+  if (!id.startsWith('desktop-')) return ref
+  const provider = setup.providers.find((p) => p.id === id)
+  return (provider?.name || '兼容服务') + ' / ' + ref.slice(id.length + 1)
+}
 export const stepProvider = 'step5-air'
 export const stepGateway = 'https://co.air-outer.com/v1'
-export function stepIssue(provider: SetupProvider | undefined, model: string) {
+export function stepIssue(provider: SetupProvider | undefined, model: string, enteringKey = false) {
   if (
     !provider ||
     provider.baseUrl !== stepGateway ||
@@ -28,8 +92,14 @@ export function stepIssue(provider: SetupProvider | undefined, model: string) {
     provider.credentialEnv !== 'STEP_5_API'
   )
     return 'Step-5 网关、模型或凭据来源与指定配置不一致。请检查本机服务。'
-  if (!provider.envAvailable)
+  if (
+    !provider.envAvailable &&
+    !enteringKey &&
+    !(provider.credentialStorage === 'system' && provider.hasCredential)
+  ) {
+    if (provider.credentialStorage) return '未连接 Step-5，请填写密钥或检查本机系统凭据。'
     return '未检测到 STEP_5_API。请在系统环境变量中设置该项，完全退出 Misaka 后重新打开。'
+  }
   return ''
 }
 export const api = new Api()
@@ -100,9 +170,13 @@ export function saveBlob(blob: Blob, name: string) {
 declare global {
   interface Window {
     misakaDesktop?: import('./recovery').StateBridge & {
+      updates?(action: string, value?: string): Promise<unknown>
+      skin?(dataUrl?: string): Promise<string>
+      openAuthorization?(url: string): Promise<void>
       getPairCode(): Promise<string>
       chooseDirectory(): Promise<string | null>
       openBrowser(): Promise<void>
+      maintenance?(action: 'directory' | 'backup' | 'restore'): Promise<void>
     }
   }
 }

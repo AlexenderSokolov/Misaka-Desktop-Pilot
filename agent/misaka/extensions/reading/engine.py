@@ -239,6 +239,8 @@ def _stop_reason(session):
 class Reader:
     """Runs a reading's operations on one model."""
 
+    instructions = None
+
     def __init__(self, model, runtime, progress=QUIET):
         self.model, self.runtime, self.progress = model, runtime, progress
 
@@ -369,7 +371,7 @@ class Reader:
         return prompts.action_prompt(
             action=action, question=question, intent=run.info.get("intent") or "", lens=lens, focus=focus,
             method_text=prompts.method(action), materials=prompts.catalogue(run),
-            excerpts=await self._excerpts(run, refs),
+            excerpts=await self._excerpts(run, refs), instructions=self.instructions,
             prior=self._prior(run, prior_ids, whole=mode in ("compare", "reread"))), refs
 
     def _record(self, change, run, node_id, action, mode, result, at):

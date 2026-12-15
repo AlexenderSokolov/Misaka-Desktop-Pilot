@@ -1,4 +1,6 @@
-# Misaka Desktop Pilot
+# Misaka Desktop Pilot 0.6.0
+
+[桌面与 CLI 操作对照](agent/docs/desktop/cli-coverage.md) · [发行检查](agent/release/desktop/README.md)。本仓使用锁定的公开上游与源码覆盖层。本次源文件清单由 source-lock.json 固定，需要重新运行本版本的原生检查。
 
 社区实验版，面向研究者的本地共读与研究工作台。保留浏览器入口和独立桌面端。桌面端随附配套的本机服务。
 

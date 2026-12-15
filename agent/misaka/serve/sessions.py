@@ -88,7 +88,7 @@ class Sessions:
     A dead service leaves a ledger entry to reconcile, never an input queue.
     """
 
-    def __init__(self, root, emit, workspace_path, context_for):
+    def __init__(self, root, emit, workspace_path, context_for, *, local_context_for=None):
         self.root = root.resolve()
         self.files = self.root / "transcripts"
         if self.files.resolve() != self.files:
@@ -98,6 +98,7 @@ class Sessions:
         self.emit = emit
         self.workspace_path = workspace_path
         self.context_for = context_for
+        self.local_context_for = local_context_for or context_for
         self.inbox = Inbox(emit)
         self.instance = secrets.token_bytes(32)
         self.pid = os.getpid()
@@ -206,8 +207,13 @@ class Sessions:
                 refusal = "会话状态已变化，请核对最新消息后再操作。"
             selection = None
             if not refusal and command.action == "input":
-                selection = worker.configured_model()
-                if (command.expectedProvider is not None
+                if command.methods:
+                    from .market import chat_instructions
+                    chat_instructions(self.root, row["workspaceId"], command.methods, command.text)
+                selection = worker.configured_model(row["workspaceId"])
+                if not selection[0]:
+                    refusal = "项目限制为仅本机阅读，可改用本地检索。"
+                elif (command.expectedProvider is not None
                         and (command.expectedProvider, command.expectedModel) != selection):
                     refusal = worker.MODEL_CHANGED
             if self.ledger.record(sid, command, refusal) and not refusal:
@@ -232,7 +238,8 @@ class Sessions:
         cmd = turn.command
         status, error = "unknown", UNCONFIRMED
         try:
-            context = (await asyncio.to_thread(self.context_for, self.root, turn.wid, cmd.sourceIds, cmd.text)
+            projection = self.local_context_for if cmd.action == "extract" else self.context_for
+            context = (await asyncio.to_thread(projection, self.root, turn.wid, cmd.sourceIds, cmd.text)
                        if cmd.sourceIds else "")
             if turn.stopping:
                 status, error = "rejected", "本次输入已取消。"
@@ -243,9 +250,14 @@ class Sessions:
             else:
                 info = self.workspace_path(self.root, turn.wid).stat()
                 status, error = await self._model_turn(turn, {
-                    "servicePid": self.pid, "serviceIdentity": self.identity,
+                    "servicePid": self.pid, "serviceIdentity": self.identity, "workspaceId": turn.wid,
                     "expectedProvider": turn.selection[0], "expectedModel": turn.selection[1],
+                    "expectedFingerprint": cmd.expectedFingerprint,
+                    "expectedSummaryFingerprint": cmd.expectedSummaryFingerprint,
+                    "generationSettings": (cmd.generationSettings.model_dump(exclude_unset=True)
+                                           if cmd.generationSettings is not None else None),
                     "identity": [info.st_dev, info.st_ino],
+                    "methods": cmd.methods,
                     "turnId": cmd.requestId, "text": cmd.text, "context": context, "sourceIds": cmd.sourceIds,
                     "path": str(path), "id": turn.sid, "cwd": str(cwd), "stamp": row["stamp"],
                 })
@@ -366,7 +378,9 @@ class Sessions:
 def _manager(app):
     state = app.state
     if not hasattr(state, "sessions"):
-        state.sessions = Sessions(state.root, state.emit, state.workspaces.workspace_path, state.workspaces.context_for)
+        from misaka.serve.reading import local_context_for
+        state.sessions = Sessions(state.root, state.emit, state.workspaces.workspace_path,
+                                  state.workspaces.context_for, local_context_for=local_context_for)
     return state.sessions
 
 

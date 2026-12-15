@@ -34,6 +34,10 @@ function Invoke-DesktopProbe([string]$Program, [string]$Argument) {
 Invoke-DesktopProbe $installer '/S'
 $before = (Get-FileHash $shortcut).Hash
 $installed = Join-Path $parent $slot
+if ($manifest.appVersion -ne $manifest.guiVersion -or
+    (Get-ItemPropertyValue $key -Name InstallBase) -ne $parent) {
+    throw 'Desktop version or default installation base mismatch.'
+}
 $payload = Join-Path $Candidate 'win-unpacked'
 $index = Join-Path $payload 'resources/web/index.html'
 $saved = [IO.File]::ReadAllBytes($index)
@@ -41,7 +45,7 @@ $broken = Join-Path $env:RUNNER_TEMP 'broken-upgrade.exe'
 try {
     # Build an invalid second slot from a disposable copy. Only the staged HTML changes.
     Add-Content -LiteralPath $index -Value '<!-- fixture -->'
-    & makensis /V2 /INPUTCHARSET UTF8 '/DAPP_VERSION=99.0.0' '/DSLOT=invalid-test' "/DPAYLOAD=$payload" "/DOUTPUT=$broken" "$Gui/apps/desktop/build/installer.nsi"
+    & makensis /V2 /INPUTCHARSET UTF8 '/DAPP_VERSION=99.0.0' '/DSLOT=invalid-test' "/DOWNED_FILES=$Candidate/installed-files.nsh" "/DPAYLOAD=$payload" "/DOUTPUT=$broken" "$Gui/apps/desktop/build/installer.nsi"
     if ($LASTEXITCODE) { throw 'Could not build the damaged upgrade fixture.' }
     $failed = Start-Process -FilePath $broken -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
     if ($failed.ExitCode -ne 43) { throw "Damaged upgrade expected a failed app check, got $($failed.ExitCode)." }
@@ -55,6 +59,22 @@ if ((Test-Path "$parent/invalid-test") -or (Get-FileHash $shortcut).Hash -ne $be
 Invoke-DesktopProbe "$installed/Misaka.exe" '--misaka-verify-install'
 Invoke-DesktopProbe "$installed/Uninstall.exe" '/S'
 if ((Test-Path $installed) -or (Test-Path $shortcut)) { throw 'Incomplete uninstall.' }
+# The /D destination is last. The uninstaller owns a version slot, not this folder.
+$custom = Join-Path $env:RUNNER_TEMP '研究 しおり'
+New-Item -ItemType Directory -Path $custom | Out-Null
+$sentinel = Join-Path $custom '资料.md'
+Set-Content -LiteralPath $sentinel -Value 'keep' -NoNewline
+Invoke-DesktopProbe $installer "/S /D=$custom"
+$instance = Join-Path $custom $slot
+if ((Get-ItemPropertyValue $key -Name InstallBase) -ne $custom) { throw 'Custom path lost.' }
+Invoke-DesktopProbe "$instance/Misaka.exe" '--misaka-verify-install'
+$extra = Join-Path $instance 'user-note.md'
+Set-Content -LiteralPath $extra -Value 'keep' -NoNewline
+Invoke-DesktopProbe "$instance/Uninstall.exe" '/S'
+foreach ($file in $extra,$sentinel) {
+    if ((Get-Content -LiteralPath $file -Raw) -ne 'keep') { throw 'Custom folder content lost.' }
+}
+if ((Test-Path "$instance/Misaka.exe") -or (Test-Path $shortcut)) { throw 'Incomplete custom uninstall.' }
 foreach ($file in $originals) {
     if ((Get-Content $file -Raw) -ne '{}') { throw 'Profile or project changed.' }
 }

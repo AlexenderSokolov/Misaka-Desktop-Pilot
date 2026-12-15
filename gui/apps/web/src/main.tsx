@@ -1,3 +1,6 @@
+import { tr } from './locale'
+import { applyLanguage, useLocale } from './locale'
+import { loadSkin } from './Skin'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClientProvider } from '@tanstack/react-query'
@@ -9,14 +12,19 @@ import { applyAppearance } from './Appearance'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/noto-sans-sc'
 import './style.css'
+import './frame.css'
 import { loadState } from './recovery'
 
 applyAppearance()
+applyLanguage()
+if (!window.misakaDesktop) void loadSkin()
+window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', () => applyAppearance())
 const offline =
   location.protocol === 'file:' ||
   (!window.misakaDesktop && new URLSearchParams(location.search).has('preview'))
 const demoHello = { serverInstanceId: 'offline', agentVersion: '预览', apiMajors: [1], capabilities: [] }
 function Gate() {
+  useLocale()
   const [hello, set] = useState<Hello | undefined>(offline ? demoHello : undefined)
   const [code, type] = useState(''),
     [busy, wait] = useState(!offline),
@@ -31,6 +39,8 @@ function Gate() {
       else if (window.misakaDesktop) {
         await loadState(window.misakaDesktop)
         applyAppearance()
+        applyLanguage()
+        void loadSkin()
         h = await api.connect(await window.misakaDesktop.getPairCode())
       } else if (sessionStorage.getItem('pair')) h = await api.resume(sessionStorage.getItem('pair')!)
       if (h) {
@@ -80,14 +90,14 @@ function Gate() {
         {busy ? (
           <p className="row">
             <LoaderCircle className="spin" />
-            正在打开研究工作台…
+            {tr('正在打开研究工作台…')}
           </p>
         ) : (
           <>
-            <h1>{window.misakaDesktop ? '连接本机服务' : '在浏览器中打开'}</h1>
+            <h1>{tr(window.misakaDesktop ? '连接本机服务' : '在浏览器中打开')}</h1>
             {!window.misakaDesktop && (
               <p className="explain">
-                在桌面应用中点击右上角的浏览器图标，输入配对码。配对只在这台电脑上生效。
+                {tr('在桌面应用中点击右上角的浏览器图标，输入配对码。配对只在这台电脑上生效。')}
               </p>
             )}
             <form
@@ -99,16 +109,16 @@ function Gate() {
               {!window.misakaDesktop && (
                 <input
                   autoFocus
-                  aria-label="配对码"
+                  aria-label={tr('配对码')}
                   value={code}
                   inputMode="numeric"
-                  placeholder="输入配对码"
+                  placeholder={tr('输入配对码')}
                   onChange={(e) => type(e.target.value)}
                   required
                 />
               )}
               <button className="primary">
-                {window.misakaDesktop ? '重新连接' : '连接工作台'}
+                {tr(window.misakaDesktop ? '重新连接' : '连接工作台')}
                 <ArrowRight />
               </button>
             </form>

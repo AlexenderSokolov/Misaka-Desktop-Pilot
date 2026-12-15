@@ -1,11 +1,14 @@
 """Authenticated onboarding endpoints. Credentials are accepted only in POST bodies."""
 
+import asyncio
+
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from misaka.core import setup_actions as actions
+from misaka.serve import compatible, history_import, preferences, workspaces
 
 
 async def _response(operation) -> JSONResponse:
@@ -25,7 +28,41 @@ async def _response(operation) -> JSONResponse:
 
 
 async def inspect(request: Request) -> JSONResponse:
+    if request.query_params.get("scope") == "desktop" or "workspaceId" in request.query_params:
+        return await _snapshot(request, request.query_params.get("workspaceId"))
     return await _response(actions.inspect_setup())
+
+
+async def _snapshot(request: Request, wid: str | None):
+    if wid:
+        workspaces.workspace_path(request.app.state.root, wid)
+    try:
+        return JSONResponse(preferences.snapshot(await actions.inspect_setup(), wid))
+    except (OSError, RuntimeError, ValueError):
+        raise HTTPException(409, "无法读取配置，请检查模型凭据和本机存储。") from None
+
+
+async def edit_preferences(request: Request) -> JSONResponse:
+    change = preferences.Change.model_validate(await request.json())
+    if change.workspaceId:
+        workspaces.workspace_path(request.app.state.root, change.workspaceId)
+    await preferences.save(change)
+    return await _snapshot(request, change.workspaceId)
+
+
+async def remove_key(request: Request) -> JSONResponse:
+    change = actions.RemoveKey.model_validate(await request.json())
+    return await _response(actions.remove_key(change))
+
+
+async def manage_destination(request: Request):
+    change = compatible.Change.model_validate(await request.json())
+    try:
+        status = await actions.inspect_setup()
+        provider = await asyncio.to_thread(compatible.edit, change, status)
+        return JSONResponse({"provider": provider})
+    except (ValueError, OSError, RuntimeError):
+        raise HTTPException(409, "无法修改服务，请检查本机配置。") from None
 
 
 async def verify(request: Request) -> JSONResponse:
@@ -44,6 +81,10 @@ async def add_sister(request: Request) -> JSONResponse:
 
 
 routes = [
+    *history_import.routes,
+    Route("/api/v1/setup/compatible", manage_destination, methods=["POST"]),
+    Route("/api/v1/setup/preferences", edit_preferences, methods=["POST"]),
+    Route("/api/v1/setup/remove", remove_key, methods=["POST"]),
     Route("/api/v1/setup", inspect),
     Route("/api/v1/setup/model/verify", verify, methods=["POST"]),
     Route("/api/v1/setup/apply", apply, methods=["POST"]),

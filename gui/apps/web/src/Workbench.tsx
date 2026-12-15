@@ -1,3 +1,6 @@
+import { tr } from './locale'
+import { UsageLine } from './GenerationControls'
+import type { ContextUsage } from './api'
 import { useMemo, useState } from 'react'
 import {
   Archive,
@@ -64,6 +67,8 @@ type SearchProps = {
   openHome: () => void
   studies: Study[]
   deskRuns: DeskRun[]
+  notes?: import('./desk/service').PrivateNote[]
+  openNote?: (note: import('./desk/service').PrivateNote) => void
   docs: Material[]
   openDesk: (id: string) => void
   openStudy: (id: string) => void
@@ -97,7 +102,8 @@ export function ProjectSearch(p: SearchProps) {
       <button className="result" key="home" onClick={p.openHome}>
         <NotebookPen />
         <span>
-          新对话草稿<small>{excerpt(homeDraft, q)}</small>
+          {tr('新对话草稿')}
+          <small>{excerpt(homeDraft, q)}</small>
         </span>
       </button>,
     )
@@ -144,12 +150,33 @@ export function ProjectSearch(p: SearchProps) {
             </button>,
           )
       })
+    if (q && p.openNote)
+      for (const note of p.notes ?? []) {
+        const text = [note.question, note.text, note.quote].find((t) => !!t && match(t))
+        if (text)
+          items.push(
+            <button className="result" key={'note:' + note.id} onClick={() => p.openNote?.(note)}>
+              <NotebookPen />
+              <span>
+                {excerpt(text, q)}
+                <small>
+                  私人批注 · {p.docs.find((d) => d.id === note.sourceId)?.name} · 第 {note.page} {tr('页')}
+                </small>
+              </span>
+            </button>,
+          )
+      }
     for (const s of p.deskRuns)
-      if (match(s.question))
+      if (match(s.question) || (s.status !== 'revoked' && s.versions.some((v) => match(v.body))))
         items.push(
           <button className="result" key={'desk:' + s.id} onClick={() => p.openDesk(s.id)}>
             <NotebookPen />
-            <span>{s.question}</span>
+            <span>
+              {s.question}
+              {!match(s.question) && (
+                <small>{excerpt(s.versions.findLast((v) => match(v.body))?.body ?? '', q)}</small>
+              )}
+            </span>
             <small>{statuses[s.status]}</small>
           </button>,
         )
@@ -159,7 +186,7 @@ export function ProjectSearch(p: SearchProps) {
           <button className="result" key={'study:' + s.id} onClick={() => p.openStudy(s.id)}>
             <Workflow />
             <span>{s.question}</span>
-            <small>旧版研究</small>
+            <small>{tr('旧版研究')}</small>
           </button>,
         )
     for (const d of p.docs)
@@ -168,7 +195,9 @@ export function ProjectSearch(p: SearchProps) {
           <button className="result" key={'doc:' + d.id} onClick={() => p.read(d.id, 1)}>
             <FileText />
             <span>{d.name}</span>
-            <small>{d.pages} 页</small>
+            <small>
+              {d.pages} {tr('页')}
+            </small>
           </button>,
         )
     examples.forEach((e, i) => {
@@ -177,25 +206,25 @@ export function ProjectSearch(p: SearchProps) {
           <button className="result" key={'ex:' + i} onClick={() => p.openExample(i)}>
             <BookOpen />
             <span>{e.title}</span>
-            <small>示例</small>
+            <small>{tr('示例')}</small>
           </button>,
         )
     })
   }
   return (
-    <Dialog title="搜索" close={p.close} wide>
+    <Dialog title={tr('搜索')} close={p.close} wide>
       <div className="search">
         <Search />
         <input
           type="search"
-          aria-label="搜索内容"
+          aria-label={tr('搜索内容')}
           placeholder="当前对话正文、标题、草稿、材料与研究"
           autoFocus
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
-      <div className="search-controls" role="group" aria-label="搜索范围">
+      <div className="search-controls" role="group" aria-label={tr('搜索范围')}>
         {(['项目', '草稿', '已归档'] as const).map((name) => (
           <button key={name} aria-pressed={scope === name} onClick={() => setScope(name)}>
             {name}
@@ -244,7 +273,7 @@ export function Methods({
     .reverse()
     .slice(0, 5)
   return (
-    <Dialog title="方法与工具" close={close} wide>
+    <Dialog title={tr('方法与工具')} close={close} wide>
       <p className="explain">
         选择一种读法，把提问追加到草稿。你可以继续修改，确认后再发送。
         {mode === 'extract' &&
@@ -306,7 +335,7 @@ export function BranchDialog({
     >
       <p className="explain">只把下方文字带到新对话。原对话、研究任务和预算保持不变。创建后仍需手动发送。</p>
       <label className="branch-text">
-        分支草稿
+        {tr('分支草稿')}
         <textarea
           rows={6}
           readOnly={busy}
@@ -326,7 +355,7 @@ export function BranchDialog({
       )}
       <div className="foot">
         <button className="secondary" disabled={busy} onClick={close}>
-          取消
+          {tr('取消')}
         </button>
         <button
           className="primary"
@@ -336,7 +365,7 @@ export function BranchDialog({
             void create(draft, include && canInclude ? message.sourceIds! : []).catch((e) => setError(err(e)))
           }}
         >
-          创建分支
+          {tr('创建分支')}
         </button>
       </div>
     </Dialog>
@@ -359,6 +388,7 @@ export function ConversationInfo({
   close: () => void
 }) {
   const replies = session.messages.filter((m) => m.role === 'assistant')
+  const receipts = replies.flatMap((m) => (m as { contextUsage?: ContextUsage[] }).contextUsage ?? [])
   const local = replies.filter((m) => m.mode === 'extract').length
   const citations = new Set<string>()
   for (const m of replies)
@@ -367,36 +397,46 @@ export function ConversationInfo({
     }
   const provider = setup.providers.find((p) => p.id === setup.provider)
   return (
-    <Dialog title="上下文与费用" close={close}>
+    <Dialog title={tr('上下文与费用')} close={close}>
       <dl className="conversation-info">
-        <dt>当前项目</dt>
+        <dt>{tr('当前项目')}</dt>
         <dd>{project}</dd>
-        <dt>默认模型</dt>
+        <dt>{tr('默认模型')}</dt>
         <dd>
           {setup.configured ? setup.provider + '/' + setup.model : '未配置'}
           {setup.configured && provider?.baseUrl && <small>{provider.baseUrl}</small>}
         </dd>
-        <dt>可见消息</dt>
+        <dt>{tr('可见消息')}</dt>
         <dd>
           {session.messages.length} 条 · 本地检索 {local} 次
         </dd>
         <dt>回答中的引文</dt>
-        <dd>涉及 {citations.size} 页</dd>
+        <dd>
+          涉及 {citations.size} {tr('页')}
+        </dd>
         <dt>输入框已选</dt>
         <dd>{selection.length ? selection.map((s) => s.name).join('、') : '未选材料'}</dd>
-        <dt>当前状态</dt>
+        <dt>{tr('当前状态')}</dt>
         <dd>
           {session.stopping
             ? '正在停止'
             : { idle: '空闲', working: '正在回答', paused: '暂停中', error: '需要核对' }[session.state]}
         </dd>
       </dl>
+      {receipts.length > 0 && (
+        <section className="conversation-receipts">
+          <h3>请求与上下文 · {receipts.length} 条</h3>
+          {receipts.map((value, i) => (
+            <UsageLine key={i} value={value} />
+          ))}
+        </section>
+      )}
       <p className="explain">
-        这里统计对话里可见的内容与引用标记。实际发送的片段、压缩范围和核验结果需另行核对。
+        上方消息和引用只统计可见记录。每次发出的内容以请求记录为准，估算量与服务商实报分开显示。
       </p>
       <p className="hint">
         {mode === 'extract' ? '本地检索不调用模型。' : ''}
-        对话服务未返回用量账单，费用未知。正式研究的调用次数和上限可在对应研究中查看。
+        未取得可靠计价时费用未知。正式研究的调用次数和上限可在对应研究中查看。
       </p>
     </Dialog>
   )

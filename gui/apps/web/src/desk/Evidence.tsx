@@ -1,8 +1,9 @@
+import { tr } from '../locale'
 import { useState } from 'react'
 import { BookOpen, Plus } from 'lucide-react'
 import type { TextAnchor } from '../api'
 import {
-  allowed,
+  grants,
   includesPage,
   pageList,
   relations,
@@ -14,7 +15,7 @@ import {
   type IssueCheck,
 } from './service'
 
-type Read = (page: number, anchor?: TextAnchor) => void
+type Read = (page: number, anchor?: TextAnchor, source?: string) => void
 export function anchorOf(source: Evidence): TextAnchor | undefined {
   const { start, end, quote } = source
   if (start == null || end == null || start < 0 || end - start !== Array.from(quote).length || !quote) return
@@ -42,9 +43,9 @@ export function EvidenceList({
   return (
     <section className="desk-rule">
       <div className="desk-line">
-        <h3>本轮依据</h3>
+        <h3>{tr('本轮依据')}</h3>
         {paragraphs.length > 0 && (
-          <select aria-label="按段落查依据" value={filter} onChange={(e) => setFilter(e.target.value)}>
+          <select aria-label={tr('按段落查依据')} value={filter} onChange={(e) => setFilter(e.target.value)}>
             <option value="">全部段落 · {sources.length} 条依据</option>
             {paragraphs.map((p, i) => (
               <option key={p.id} value={p.id}>
@@ -71,7 +72,7 @@ export function EvidenceList({
                   </button>
                 ))
               ) : (
-                <span className="desk-caption">未关联到正文</span>
+                <span className="desk-caption">{tr('未关联到正文')}</span>
               )}
             </div>
           ))}
@@ -86,7 +87,7 @@ export function EvidenceList({
             </p>
           ))}
           <button className="text-btn" onClick={() => setFilter('')}>
-            显示全部段落
+            {tr('显示全部段落')}
           </button>
         </div>
       )}
@@ -96,7 +97,7 @@ export function EvidenceList({
         return (
           <article className="desk-source-row" key={i}>
             <div className="desk-line">
-              <button className="text-btn" onClick={() => read(s.page, anchor)}>
+              <button className="text-btn" onClick={() => read(s.page, anchor, s.sourceId)}>
                 <BookOpen />第 {s.page} 页 · {s.label}
               </button>
               <div className="desk-line">
@@ -147,7 +148,9 @@ export function CheckForm({
   read,
   save,
   cancel,
+  initial,
 }: {
+  initial?: Evidence
   run: DeskRun
   edition: Edition
   sources: Evidence[]
@@ -156,17 +159,21 @@ export function CheckForm({
   cancel: () => void
 }) {
   const paragraphs = edition.paragraphs!
-  const [id, choose] = useState(paragraphs[0].id)
-  const [page, setPage] = useState('')
-  const [quote, setQuote] = useState('')
-  const [offset, startAt] = useState('')
+  const [id, choose] = useState(initial?.paragraphId ?? paragraphs[0].id)
+  const [sid, selectSource] = useState(initial?.sourceId ?? run.sourceId)
+  const grant = grants(run).find((g) => g.sourceId === sid)
+  const ranges = grant?.ranges ?? []
+  const [page, setPage] = useState(initial ? String(initial.page) : '')
+  const [quote, setQuote] = useState(initial?.quote ?? '')
+  const [offset, startAt] = useState(initial?.start != null ? String(initial.start + 1) : '')
   const [reason, explain] = useState('')
   const [relation, classify] = useState<Check['relation']>('pending')
-  const validPage = includesPage(allowed(run), Number(page))
+  const validPage = includesPage(ranges, Number(page))
   const validStart = !offset || (Number.isInteger(+offset) && +offset > 0)
   const ready = validPage && validStart && quote.trim() && quote.length <= 8000 && reason.trim()
   const references = sources.filter((s) => s.paragraphId === id)
   function useSource(s: Evidence) {
+    selectSource(s.sourceId ?? run.sourceId)
     setPage(String(s.page))
     setQuote(s.quote)
     startAt(s.start != null ? String(s.start + 1) : '')
@@ -174,8 +181,8 @@ export function CheckForm({
   return (
     <div className="desk-subform">
       <label className="desk-field">
-        底稿段落
-        <select aria-label="底稿段落" value={id} onChange={(e) => choose(e.target.value)}>
+        {tr('底稿段落')}
+        <select aria-label={tr('底稿段落')} value={id} onChange={(e) => choose(e.target.value)}>
           {paragraphs.map((p, i) => (
             <option value={p.id} key={p.id}>
               第 {i + 1} 段 · {p.text.slice(0, 42)}
@@ -191,6 +198,9 @@ export function CheckForm({
         <div className="desk-record-pages">
           {references.map((s, i) => (
             <button key={i} className="text-btn" onClick={() => useSource(s)}>
+              {run.materials?.length && run.materials.length > 1
+                ? '材料 ' + (run.materials.findIndex((g) => g.sourceId === s.sourceId) + 1) + ' · '
+                : ''}
               填入第 {s.page} 页引文{references.length > 1 ? ' ' + (i + 1) : ''}
             </button>
           ))}
@@ -198,11 +208,29 @@ export function CheckForm({
       )}
       <div className="desk-line desk-target">
         <label>
-          原文页码
+          {grants(run).length > 1 && (
+            <select
+              aria-label={tr('原文材料')}
+              value={sid}
+              onChange={(e) => {
+                selectSource(e.target.value)
+                setQuote('')
+                setPage('')
+                startAt('')
+              }}
+            >
+              {grants(run).map((g, i) => (
+                <option key={g.sourceId} value={g.sourceId}>
+                  {i + 1} · {g.name}
+                </option>
+              ))}
+            </select>
+          )}
+          {tr('原文页码')}
           <input
             type="number"
-            min={run.first}
-            max={run.last}
+            min={ranges[0]?.first}
+            max={ranges.at(-1)?.last}
             value={page}
             onChange={(e) => {
               setPage(e.target.value)
@@ -211,24 +239,24 @@ export function CheckForm({
           />
         </label>
         <label>
-          首字序号
+          {tr('首字序号')}
           <input
             type="number"
-            placeholder="选填"
+            placeholder={tr('选填')}
             min={1}
             value={offset}
             onChange={(e) => startAt(e.target.value)}
           />
         </label>
         {validPage && (
-          <button className="text-btn" onClick={() => read(+page)}>
+          <button className="text-btn" onClick={() => read(+page, undefined, sid)}>
             查原文
           </button>
         )}
       </div>
-      {page && !validPage && <p className="desk-caution">请选择{pageList(allowed(run))}。</p>}
+      {page && !validPage && <p className="desk-caution">请选择{pageList(ranges)}。</p>}
       <label className="desk-field">
-        核对原句
+        {tr('核对原句')}
         <textarea
           rows={2}
           value={quote}
@@ -241,9 +269,9 @@ export function CheckForm({
         />
       </label>
       <label className="desk-field">
-        与本段的关系
+        {tr('与本段的关系')}
         <select
-          aria-label="与本段的关系"
+          aria-label={tr('与本段的关系')}
           value={relation}
           onChange={(e) => classify(e.target.value as Check['relation'])}
         >
@@ -255,7 +283,7 @@ export function CheckForm({
         </select>
       </label>
       <label className="desk-field">
-        核对理由
+        {tr('核对理由')}
         <textarea
           rows={2}
           value={reason}
@@ -266,7 +294,7 @@ export function CheckForm({
       </label>
       <div className="desk-line">
         <button className="text-btn" onClick={cancel}>
-          取消核对
+          {tr('取消核对')}
         </button>
         <button
           className="secondary"
@@ -274,6 +302,7 @@ export function CheckForm({
           onClick={() =>
             save({
               paragraphId: id,
+              ...(grants(run).length > 1 ? { sourceId: sid } : {}),
               page: +page,
               quote,
               relation,
@@ -283,7 +312,7 @@ export function CheckForm({
           }
         >
           <Plus />
-          记入本次修改
+          {tr('记入本次修改')}
         </button>
       </div>
     </div>
@@ -301,11 +330,59 @@ export function IssueList({
   change?: (items: IssueCheck[]) => void
   read: Read
 }) {
+  const [filter, setFilter] = useState('')
+  const [gaps, setGaps] = useState(false)
   if (!items.length) return null
+  const pending = items.filter((item) => item.decision === '待核').length
+  const canFilter = pending > 0 && pending < items.length
+  const grouped = new Map<string, number[]>()
+  const topic = (item: Issue) =>
+    (item.impact?.trim() || item.question).toLocaleLowerCase().replace(/[\s，。？！、,?!]/gu, '')
+  items.forEach((item, i) => {
+    const key = topic(item)
+    grouped.set(key, [...(grouped.get(key) ?? []), i])
+  })
+  const groups = [...grouped.entries()].filter(([key, rows]) => key && rows.length > 1)
   return (
     <section className="desk-rule">
-      <h3>问题去向</h3>
+      <h3>{tr('问题去向')}</h3>
+      {canFilter && (
+        <label className="desk-check">
+          <input
+            type="checkbox"
+            checked={gaps}
+            onChange={(e) => {
+              setGaps(e.target.checked)
+              setFilter('')
+            }}
+          />
+          {tr('只看待核的')} {pending} 项
+        </label>
+      )}
+      {groups.length > 0 && (
+        <label className="desk-field">
+          {tr('按争议查看')}
+          <select
+            value={filter}
+            onChange={(e) => {
+              setFilter(e.target.value)
+              setGaps(false)
+            }}
+          >
+            <option value="">
+              {tr('全部')} {items.length} 条原始意见
+            </option>
+            {groups.map(([key, rows]) => (
+              <option key={key} value={key}>
+                {items[rows[0]].impact ?? items[rows[0]].question} · {rows.length} 条
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {items.map((item, i) => {
+        if (canFilter && gaps && item.decision !== '待核') return null
+        if (filter && groups.some(([k]) => k === filter) && filter !== topic(item)) return null
         const index = i + 1
         const check = checks?.find((c) => c.index === index)
         const update = (value?: IssueCheck) => {
@@ -315,8 +392,8 @@ export function IssueList({
         return (
           <div className="desk-issue" key={i}>
             {item.by && item.page && (
-              <button className="text-btn" onClick={() => read(item.page!)}>
-                {item.by} · 第 {item.page} 页
+              <button className="text-btn" onClick={() => read(item.page!, undefined, item.sourceId)}>
+                {item.by} · 第 {item.page} {tr('页')}
               </button>
             )}
             <p>
@@ -326,10 +403,18 @@ export function IssueList({
               </b>
               　{item.question}
             </p>
-            {item.impact && <p>影响的判断　{item.impact}</p>}
-            {item.check && <p>建议核查　{item.check}</p>}
+            {item.impact && (
+              <p>
+                {tr('影响的判断')}　{item.impact}
+              </p>
+            )}
+            {item.check && (
+              <p>
+                {tr('建议核查')}　{item.check}
+              </p>
+            )}
             <p className="desk-caption">{item.reason}</p>
-            {change && item.decision === '待核' && (
+            {change && (
               <>
                 <label className="desk-check">
                   <input
@@ -340,7 +425,7 @@ export function IssueList({
                       update(e.target.checked ? { index, decision: '待核', reason: '' } : undefined)
                     }
                   />
-                  记录第 {index} 项的处理
+                  {item.decision === '待核' ? '记录第 ' + index + ' 项的处理' : '重新判断第 ' + index + ' 项'}
                 </label>
                 {check && (
                   <>
@@ -361,7 +446,7 @@ export function IssueList({
                       rows={2}
                       value={check.reason}
                       onChange={(e) => update({ ...check, reason: e.target.value })}
-                      placeholder="说明你的判断和原文依据"
+                      placeholder="说明改动、驳回理由或还缺的依据，引用可写作 [1:5]"
                     />
                   </>
                 )}

@@ -586,4 +586,40 @@ it('keeps an editor open but read-only for saving after another window saves eve
   expect(blocked('保存草稿')).toBe(true)
   expect(blocked('保存新版本')).toBe(true)
   expect(p.actions.send).not.toHaveBeenCalled()
+  expect(screen.getByText('只看稿件差异')).toBeTruthy()
+  click('保留副本，以最新版本核对本窗正文')
+  expect((screen.getByLabelText('稿件正文') as HTMLTextAreaElement).value).toBe('另一次改动 [1:9]')
+  expect(blocked('保存新版本')).toBe(false)
+  expect(p.actions.send).not.toHaveBeenCalled()
+})
+
+it('requires every original source before offering a returned manuscript for another study', () => {
+  const other = { ...doc, id: 'c', name: '乙县志' }
+  const required = [
+    { sourceId: 'b', ranges: [{ first: 1, last: 12 }] },
+    { sourceId: 'c', ranges: [{ first: 3, last: 5 }] },
+  ]
+  const card = (last?: number) => (
+    <PlanCard
+      doc={doc}
+      documents={[doc, other]}
+      multi
+      additional={last ? [{ sourceId: 'c', ranges: [{ first: 3, last }] }] : []}
+      practice={false}
+      initial="对照两地名册"
+      notes={[{ ...note, runId: 'old', runVersion: 1, required }]}
+      setup={setup}
+      actions={props(run).actions}
+      notice={vi.fn()}
+      settings={vi.fn()}
+      read={vi.fn()}
+      openRun={vi.fn()}
+    />
+  )
+  const { rerender } = render(card())
+  expect(screen.queryByLabelText('提交问题 · 第 9 页')).toBeNull()
+  rerender(card(4))
+  expect(screen.queryByLabelText('提交问题 · 第 9 页')).toBeNull()
+  rerender(card(5))
+  expect(screen.getByLabelText('提交问题 · 第 9 页')).toBeTruthy()
 })

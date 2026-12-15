@@ -50,13 +50,21 @@ class _WithResponse(NamedTuple):
 
 
 def _sdk_client(
-    *, apiKey: str, baseURL: str, defaultHeaders: Mapping[str, Any], apiVersion: str | None = None
+    *, apiKey: str, baseURL: str, defaultHeaders: Mapping[str, Any], apiVersion: str | None = None, managed: bool = False
 ) -> tuple[Any, dict[str, Any]]:
     """``new OpenAI({apiKey, baseURL, defaultHeaders})``, or ``new AzureOpenAI`` when an ``apiVersion`` is given, and
     the per-request headers that carry every suppression (``split_sdk_headers``)."""
     default_headers, request_headers = split_sdk_headers(defaultHeaders, omit)
     if apiVersion is None:
-        client = require(AsyncOpenAI, "openai")(api_key=apiKey, base_url=baseURL, default_headers=default_headers)
+        extra = {}
+        if managed:
+            from urllib.parse import urlsplit
+
+            import httpx
+
+            local = urlsplit(baseURL).hostname in ("127.0.0.1", "::1", "localhost")
+            extra["http_client"] = httpx.AsyncClient(follow_redirects=False, trust_env=not local)
+        client = require(AsyncOpenAI, "openai")(api_key=apiKey, base_url=baseURL, default_headers=default_headers, **extra)
     else:
         client = require(AsyncAzureOpenAI, "openai")(
             api_key=apiKey, api_version=apiVersion, default_headers=default_headers, base_url=baseURL

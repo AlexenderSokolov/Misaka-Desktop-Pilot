@@ -172,7 +172,8 @@ def _decisions(issues, review):
     if review:
         yield _clean("作者核对说明　" + review)
     for issue in issues:
-        yield _clean(f"{issue['decision']} · {issue['question']}\n{issue['reason']}")
+        who = f"{issue['checkedBy']} · " if issue.get("checkedBy") else ""
+        yield _clean(f"{who}{issue['decision']} · {issue['question']}\n{issue['reason']}")
 
 
 def render_docx(

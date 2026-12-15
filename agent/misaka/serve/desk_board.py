@@ -15,13 +15,29 @@ from types import SimpleNamespace
 from starlette.exceptions import HTTPException
 
 from misaka.core.platform import cards, processes, tasks
-from misaka.core.research import runs
+from misaka.core.research import desk_scope, runs
 from misaka.core.research.scope import MARKER, effective_call_cap
 from misaka.serve import research_store, workspaces
 
 
 def _lost():
     return HTTPException(409, "研究执行权或调用记录已变化，请刷新后核对。")
+
+
+def check_recovery(db, root, wid, record):
+    """Cross-check the native ledger too. A stale desk snapshot cannot grant a second lease."""
+    rid = record["id"]
+    binding, run = research_store.lookup(db, root, rid)
+    if (binding["workspace_id"] != wid or run["status"] != "stopped" or run.get("driver_lock")
+            or binding["call_cap"] != record["limit"] or binding["question"] != record["question"]
+            or json.loads(binding["sources"]) != [m["sourceId"] for m in desk_scope.materials(record)]
+            or json.loads(binding["models"]) != {"model": record["model"], "sisterModels": record["memberModels"]}):
+        raise _lost()
+    calls = db.execute("SELECT task_id, model, status FROM desktop_research_calls "
+                       "WHERE run_id=? ORDER BY number", (rid,))
+    if [tuple(row) for row in calls] != [(r["taskId"], r["model"], "confirmed") for r in record["receipts"]
+                                        if r["status"] != "unsent"]:
+        raise _lost()
 
 
 def activate(db, root, wid, record):
@@ -36,7 +52,8 @@ def activate(db, root, wid, record):
                           limits=record["limits"], reserved_id=rid)
         research_store.bind(
             db, root, run,
-            SimpleNamespace(workspaceId=wid, sourceIds=[record["sourceId"]], question=record["question"]),
+            SimpleNamespace(workspaceId=wid, sourceIds=[g["sourceId"] for g in desk_scope.materials(record)],
+                            question=record["question"]),
             {"model": record["model"], "sisterModels": record["memberModels"]}, record["limit"],
         )
         record["nativeRunId"] = rid
@@ -125,7 +142,7 @@ def settle(db, record, receipt, *, interrupted=False):
         if receipt["nodeId"] != record["_rootNode"] and receipt["kind"] != "select":
             runs.set_node(db, receipt["nodeId"], status="done")
     tasks.add_event(db, tid, "desk_call", {k: receipt.get(k) for k in
-                    ("id", "kind", "model", "pages", "sourceVersion", "tokens", "inputChars", "status")})
+                    ("id", "kind", "model", "pages", "locations", "sourceVersion", "tokens", "inputChars", "status")})
 
 
 def finish(db, record):

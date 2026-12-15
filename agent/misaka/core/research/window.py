@@ -334,8 +334,10 @@ class WindowLO:
             if stalled and answer is None and not error:
                 from misaka.core.research.progress import DraftStalled
 
-                raise DraftStalled("Draft paused after 20 repeated reads without new evidence. "
-                                   "Inspect saved sections and change the lookup method before resuming.")
+                reason = (f"连续 {reads.replayed} 次重读并触发 {reads.recoveries} 次容量恢复"
+                          if reads.recoveries else f"连续 {reads.progress.stalled} 轮无新增证据")
+                raise DraftStalled(f"{reason}，已暂停起草并保留进度。请检查已保存的章节，"
+                                   "续写时只补查有争议的原句、数字或缺失的段落。")
             return None, answer or "", error or (None if answer is not None else "no completed research response")
         finally:
             unsubscribe()

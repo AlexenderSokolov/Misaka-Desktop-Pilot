@@ -290,3 +290,123 @@ test('live UI: distinguish Chinese PDFs with the same filename, image preview an
   }
   await page.getByRole('button', { name: '完成' }).click()
 })
+
+test('tutorial recovers a private note, edits a pending plan and signs off a checked draft', async ({
+  page,
+}) => {
+  test.setTimeout(125000)
+  await enter(page)
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).first().click()
+  await page
+    .getByRole('button', { name: /互动教程/ })
+    .last()
+    .click()
+  await click('第 5 页')
+  await page.getByLabel('个人批注').fill('独有的私人猜想 U73')
+  await page.getByLabel('我的问题').fill('统计分母指谁？')
+  await expect
+    .poll(() =>
+      page.evaluate(async () => {
+        const read = async (path: string) =>
+          (
+            await fetch('/api/v1' + path, {
+              headers: { Authorization: 'Bearer ' + sessionStorage.getItem('pair') },
+            })
+          ).json()
+        const wid = (await read('/workspaces')).workspaces[0].id
+        return JSON.stringify(await read('/workspaces/' + wid + '/drafts'))
+      }),
+    )
+    .toContain('统计分母指谁？')
+  await page.reload()
+  await expect(page.getByLabel('个人批注')).toHaveValue('独有的私人猜想 U73')
+  await click('保存私注')
+  await click('请研究组考虑')
+  await page.getByLabel('提交问题 · 第 5 页').check()
+  await click('生成计划')
+  await click('修改计划')
+  await page.locator('.desk-plan textarea').first().fill('为什么不能说全县九成？')
+  await click('原文与共读')
+  await click('新建研究')
+  await expect(page.locator('.desk-plan textarea').first()).toHaveValue('为什么不能说全县九成？')
+  await click('生成计划')
+  await expect(page.getByText(/计划第 2 版/)).toBeVisible()
+  await click('批准并开始')
+  await click('材料 1 · 第 5 页')
+  await click('关闭原文')
+  await click('编辑正文')
+  const editor = page.getByLabel('稿件正文')
+  const body = (await editor.inputValue()) + '\n\n没有本地户籍的流民不在领粮名册中 [1:5]。'
+  const saved = page.waitForResponse(
+    (r) => r.url().endsWith('/drafts') && r.request().postData()?.includes('不在领粮名册中') === true,
+  )
+  await editor.fill(body)
+  await saved
+  await page.reload()
+  await expect(editor).toHaveValue(body)
+  await click('保存新版本')
+  await click('核对这句')
+  await expect(page.getByLabel('核对原句')).toHaveValue(/不入领粮名册/)
+  await page.getByLabel('与本段的关系').selectOption('support')
+  await page.getByLabel('核对理由').fill('第 5 页记载流民无户籍，不入名册。')
+  await click('记入本次修改')
+  await click('采用此版')
+  await expect(page.getByText('已采用第 3 版')).toBeVisible()
+  const down = page.waitForEvent('download')
+  await click('导出 Word')
+  const path = await (await down).path()
+  const doc = execFileSync(
+    python,
+    [
+      '-B',
+      '-X',
+      'utf8',
+      '-c',
+      "import sys,zipfile;print(zipfile.ZipFile(sys.argv[1]).read('word/document.xml').decode())",
+      path,
+    ],
+    { encoding: 'utf8' },
+  )
+  expect(doc).toContain('没有本地户籍的流民')
+  expect(doc).not.toContain('私人猜想 U73')
+})
+
+test('two selected works retain their own grants, page identities and the question on reorder', async ({
+  page,
+}) => {
+  test.setTimeout(115000)
+  await enter(page, true)
+  const click = (name: string) => page.getByRole('button', { name, exact: true }).first().click()
+  await page.getByLabel('研究问题').fill('比较这两份材料')
+  await page
+    .locator('input[type=file]')
+    .setInputFiles(
+      ['甲', '乙'].map((n) => ({
+        name: '县志.md',
+        mimeType: 'text/markdown',
+        buffer: Buffer.from(n + '地降水记录'),
+      })),
+    )
+  await expect(page.getByText('已导入 2 份材料')).toBeVisible()
+  await click('切换模式')
+  await page.locator('.pop.modes button').filter({ hasText: '新建研究' }).click()
+  await click('发送')
+  const select = page.getByLabel('当前材料')
+  const ids = await select
+    .locator('option')
+    .evaluateAll((nodes) => nodes.map((n) => (n as HTMLOptionElement).value))
+  expect(ids.length).toBe(2)
+  await select.selectOption(ids[1])
+  await expect(page.locator('.desk-plan textarea').first()).toHaveValue('比较这两份材料')
+  await page.getByLabel('本次调用上限').fill('1')
+  const plan = page.waitForRequest((r) => r.url().endsWith('/desk') && r.method() === 'POST')
+  await click('生成计划')
+  expect((await plan).postDataJSON().materials.map((g: { sourceId: string }) => g.sourceId)).toEqual([
+    ids[1],
+    ids[0],
+  ])
+  await expect(page.getByText(/材料 2.*来源版/)).toBeVisible()
+  await click('批准并开始')
+  await expect(page.getByText(/有回执的原文选段涉及 2 页/)).toBeVisible({ timeout: 17000 })
+  await expect(page.getByText('本稿仍待核对，暂不能采用。', { exact: false })).toBeVisible()
+})

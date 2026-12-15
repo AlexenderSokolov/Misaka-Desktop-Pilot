@@ -229,6 +229,47 @@ def test_review_note_cannot_silently_settle_multiple_questions():
     assert [i for i, pair in enumerate(zip(base["issues"], fixed["issues"]), 1) if pair[0] != pair[1]] == [4, 8]
 
 
+def test_only_one_supported_receipt_per_question_and_no_cross_edition_inheritance():
+    run = {"sourceId": "book", "sourceVersion": "甲版", "practice": False, "receipts": [],
+           "issues": [], "chosen": [{"part": "question", "value": f"疑问{i}", "page": 1} for i in range(1, 5)]}
+    pages = {1: "原表只列在册户。"}
+    text = ('只列在册户 [1:1]。\nMISAKA_DECISIONS ['
+            '{"index":1,"decision":"修订","reason":"已处理"},'
+            '{"index":2,"decision":"修订","reason":"补入原表 [1:1]。"},'
+            '{"index":2,"decision":"保留","reason":"仍按旧口径。"},'
+            '{"index":3,"decision":"保留","reason":"另一版本 [2:1]。"},'
+            '{"index":4,"decision":"修订","reason":"按原表限定在册户 [1:1]。"}]')
+    body, decisions = engine.split_decisions(run, text)
+    first = engine.finalize(run, pages, "初版", body, decisions=decisions, complete=True)["versions"][0]
+    assert [r["decision"] for r in first["issues"]] == ["待核"] * 3 + ["修订"]
+    run["issues"] = first["issues"]
+    fixed = engine.finalize(run, pages, "初版", body, base=first, complete=True, issue_checks=[
+        {"index": 1, "decision": "暂不采纳", "reason": "登记总体外没有资料 [1:1]。"},
+    ])["versions"][0]
+    assert fixed["issues"][1:] == first["issues"][1:]
+    changed = engine.finalize(run, pages, "初版", "全县都在册 [1:1]。", base=fixed, complete=True)
+    assert all(row["decision"] == "待核" for row in changed["issues"])
+    assert fixed["issues"][0]["decision"] == "暂不采纳"
+    for reason in ("已处理", "反例见 [1:99]。"):
+        with pytest.raises(ValueError, match="理由|出处"):
+            engine.finalize(run, pages, "初版", body, base=fixed, complete=True, issue_checks=[
+                {"index": 3, "decision": "修订", "reason": reason},
+            ])
+
+
+@pytest.mark.parametrize("key", ["body", "issues", "pending", "sources"])
+def test_changed_author_copy_cannot_be_exported_under_an_old_receipt(key):
+    pages = {1: "原表只列在册户。"}
+    version = deliver(pages, "只列在册户 [1:1]。")["versions"][0]
+    source = SimpleNamespace(id="book", digest="甲版", name="初版")
+    run = {"sourceId": "book", "sourceVersion": "甲版"}
+    desk_manuscript.checked_sources(run, version, source, pages)
+    version[key] = {"body": "全县都在册 [1:1]。", "issues": [{"decision": "修订"}],
+                    "pending": [], "sources": []}[key]
+    with pytest.raises(HTTPException, match="版本"):
+        desk_manuscript.checked_sources(run, version, source, pages)
+
+
 def test_draft_has_its_own_revision_after_other_window_refreshes(manuscript):
     d = manuscript
     rid = d.run["id"]
