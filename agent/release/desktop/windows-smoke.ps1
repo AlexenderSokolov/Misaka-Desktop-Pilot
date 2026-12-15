@@ -38,14 +38,16 @@ if ($manifest.appVersion -ne $manifest.guiVersion -or
     (Get-ItemPropertyValue $key -Name InstallBase) -ne $parent) {
     throw 'Desktop version or default installation base mismatch.'
 }
-$payload = Join-Path $Candidate 'win-unpacked'
+$payload = [IO.Path]::GetFullPath((Join-Path $Candidate 'win-unpacked'))
 $index = Join-Path $payload 'resources/web/index.html'
 $saved = [IO.File]::ReadAllBytes($index)
-$broken = Join-Path $env:RUNNER_TEMP 'broken-upgrade.exe'
+$broken = [IO.Path]::GetFullPath((Join-Path $env:RUNNER_TEMP 'broken-upgrade.exe'))
+$ownedFiles = [IO.Path]::GetFullPath((Join-Path $Candidate 'installed-files.nsh'))
+$installerScript = [IO.Path]::GetFullPath((Join-Path $Gui 'apps/desktop/build/installer.nsi'))
 try {
     # Build an invalid second slot from a disposable copy. Only the staged HTML changes.
     Add-Content -LiteralPath $index -Value '<!-- fixture -->'
-    & makensis /V2 /INPUTCHARSET UTF8 '/DAPP_VERSION=99.0.0' '/DSLOT=invalid-test' "/DOWNED_FILES=$Candidate/installed-files.nsh" "/DPAYLOAD=$payload" "/DOUTPUT=$broken" "$Gui/apps/desktop/build/installer.nsi"
+    & makensis /V2 /INPUTCHARSET UTF8 '/DAPP_VERSION=99.0.0' '/DSLOT=invalid-test' "/DOWNED_FILES=$ownedFiles" "/DPAYLOAD=$payload" "/DOUTPUT=$broken" $installerScript
     if ($LASTEXITCODE) { throw 'Could not build the damaged upgrade fixture.' }
     $failed = Start-Process -FilePath $broken -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
     if ($failed.ExitCode -ne 43) { throw "Damaged upgrade expected a failed app check, got $($failed.ExitCode)." }
