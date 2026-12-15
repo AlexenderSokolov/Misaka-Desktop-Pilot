@@ -1,4 +1,24 @@
-"""Opt in with MISAKA_PILOT_ONLINE pointing at V3's online directory.
+"""Opt in with private evidence and a manifest.
+
+Set MISAKA_PILOT_ONLINE to the online directory and
+MISAKA_PILOT_REPLAY_MANIFEST to a private JSON file with this structure::
+
+    {
+      "run_id": "<private run id>",
+      "trial": {
+        "analysis": {"path": "relative/analysis.json", "sha256": "<digest>"},
+        "session": {"path": "relative/session.jsonl", "sha256": "<digest>"}
+      },
+      "online": {
+        "draft-stalled.json": {"path": "relative/stalled.json", "sha256": "<digest>"},
+        "draft-replay.json": {"path": "relative/replay.json", "sha256": "<digest>"}
+      }
+    }
+
+Trial paths are relative to the directory recorded in ``trial-root.txt`` under
+the online directory. Online paths are relative to MISAKA_PILOT_ONLINE. The
+optional ``cases`` mapping supplies candidate SHA-256 digests for
+``test_pilot_delivery_replay.py``.
 
 Run python -m pytest -qs tests/test_pilot_progress_replay.py. Only read private
 evidence from temporary copies. No captured command, code or model is executed.
@@ -18,31 +38,30 @@ import pytest
 from misaka.core.research.progress import DraftReads, Progress
 
 _ONLINE = os.environ.get("MISAKA_PILOT_ONLINE")
-_RUN = "r_e2f27ef649"
-_ANALYSIS = "deep-09/analysis-1797116755598850700"
-_SESSION = (
-    "deep-09/home/state/sessions/research/r_e2f27ef649--root-lo/"
-    "2026-12-12T16-34-18-569Z_01a26b1a-f549-77d4-9722-013942e41a38.jsonl"
-)
-_HASHES = {
-    _ANALYSIS: "3af8c0dcb9a91d16f882d5fe9f126d4ac093a2fa5fc293c6ff8fb11636dcdca6",
-    _SESSION: "eebd53ba6823a1a411dc88da993aa9b8f605e06b7a08c14ff5369abc003113cc",
-    "draft-stalled.json": "3cf1c8345acfe066884793e5bc7b305e35e600659685d6b3976d58426dd3d5df",
-    "draft-replay.json": "13745d98bb9ef934773acbbe7909959d090c7a69a9f1461c4ae35931cb702285",
-}
+_MANIFEST = os.environ.get("MISAKA_PILOT_REPLAY_MANIFEST")
+if _ONLINE and _MANIFEST:
+    _DATA = json.loads(Path(_MANIFEST).read_text("utf8"))
+    _RUN = _DATA["run_id"]
+else:
+    _DATA = {}
+    _RUN = None
 
 
 def _copy_sources(folder):
     online = Path(_ONLINE)
     trial = Path((online / "trial-root.txt").read_text("utf8").strip())
+    roots = {"trial": trial, "online": online}
     copies = {}
-    for name, digest in _HASHES.items():
-        root = trial if name.startswith("deep-09/") else online / "recovery-deep"
-        path = folder / Path(name).name
-        shutil.copyfile(root / name, path)
-        with path.open("rb") as stream:
-            assert hashlib.file_digest(stream, "sha256").hexdigest() == digest, name
-        copies[name] = path
+    for group in ("trial", "online"):
+        for name, item in _DATA[group].items():
+            relative = Path(item["path"])
+            if relative.is_absolute() or ".." in relative.parts:
+                raise ValueError(f"Manifest path for {name} must be relative")
+            path = folder / name
+            shutil.copyfile(roots[group] / relative, path)
+            with path.open("rb") as stream:
+                assert hashlib.file_digest(stream, "sha256").hexdigest() == item["sha256"], name
+            copies[name] = path
     return copies
 
 
@@ -119,7 +138,10 @@ def _verify_sections(folder, sections):
         assert drafts.digest(draft.text(draft.entries())) == drafts.digest(expected)
 
 
-@pytest.mark.skipif(not _ONLINE, reason="J11 requires the private V3 archive (MISAKA_PILOT_ONLINE)")
+@pytest.mark.skipif(
+    not _ONLINE or not _MANIFEST,
+    reason="Requires the private V3 archive and replay manifest (MISAKA_PILOT_ONLINE, MISAKA_PILOT_REPLAY_MANIFEST)",
+)
 def test_frozen_draft_stall_and_reopened_sections(tmp_path, monkeypatch):
     from misaka.core.platform import repo
 
@@ -130,7 +152,7 @@ def test_frozen_draft_stall_and_reopened_sections(tmp_path, monkeypatch):
         copies = _copy_sources(folder)
         original = json.loads(copies["draft-stalled.json"].read_text("utf8"))
         reference = json.loads(copies["draft-replay.json"].read_text("utf8"))
-        analysis = json.loads(copies[_ANALYSIS].read_text("utf8"))
+        analysis = json.loads(copies["analysis"].read_text("utf8"))
         assert analysis["run_id"] == original["id"] == _RUN
         assert not any(key.startswith("sections:draft:") for key in original["partial"])
         rows = [r for r in analysis["requests"] if r["phase"] == "draft" and r["purpose"] == "main"]
@@ -138,7 +160,7 @@ def test_frozen_draft_stall_and_reopened_sections(tmp_path, monkeypatch):
         assert len(ids) == len(rows) == reference["requests"] == 218
         assert all(r["status"] == "reported" and r["tokens"] for r in rows)
         assert sum(r["tokens"]["total"] for r in rows) == reference["total"] == 19039024
-        entries, turns, sections = _receipts(copies[_SESSION], ids, rows[-1]["publication"]["entry_id"])
+        entries, turns, sections = _receipts(copies["session"], ids, rows[-1]["publication"]["entry_id"])
         checkpoints = [r["publication"]["entry_id"] for r in rows
                        if r["publication"].get("reason") == "overflow_recovery"]
         assert len(set(checkpoints)) == len(checkpoints) == 84

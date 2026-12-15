@@ -6,8 +6,8 @@
 
 | 项目 | 本轮约定 | 不满足时 |
 | --- | --- | --- |
-| 安装包版本与 Agent | 均为 0.19.31，源码版本来自 `pyproject.toml` | 中止构建 |
-| GUI | 根包和桌面包均为 0.2.1 | 中止构建 |
+| 安装包版本与 Agent | 安装包 0.6.0，Agent 0.19.31，源码版本来自 `pyproject.toml` | 中止构建 |
+| GUI | 根包和桌面包均为 0.6.0 | 中止构建 |
 | 公开协议 | v1，双方保留相同的 Schema 和样例 | 不执行不受支持的写入 |
 | 运行平台 | Windows x64，随包 CPython 与 Electron 均为 x64 | 拒绝不匹配的包 |
 | 签名与来源 | `unsigned-internal`，记录两端真实的 40 位 Git 提交 | 无签名、来源不明的构建不得作为正式版 |
@@ -66,7 +66,7 @@ python scripts/build_desktop.py --collect-only --gui-dir ../gui --output-dir ../
 
 | 文件 | 用途 |
 | --- | --- |
-| `Misaka-Desktop-0.19.31-windows-x64-Setup.exe` | 每用户安装程序，含服务及其运行环境 |
+| `Misaka-Desktop-0.6.0-windows-x64-Setup.exe` | 每用户安装程序，含服务及其运行环境 |
 | `desktop-manifest.json` | [清单格式](../../release/desktop/manifest.schema.json)规定版本、平台、源码、摘要、随附许可文件索引及签名状态 |
 | `Desktop-SHA256SUMS` | 最终安装程序和发行清单的 SHA-256 |
 | `bundle.json` 与 `win-unpacked` | 本地审核和重复验证使用，保留在暂存目录 |
