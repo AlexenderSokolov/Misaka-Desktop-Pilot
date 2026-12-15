@@ -14,14 +14,32 @@ on:
         options: [all, linux, linux-jammy, windows, mac]
         default: all
         required: true
+  push:
+    branches: [main]
+    paths:
+      - 'agent/**'
+      - 'gui/**'
+      - 'prepare.py'
+      - 'source-lock.json'
+      - 'start.py'
+      - '.github/workflows/pilot.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'agent/**'
+      - 'gui/**'
+      - 'prepare.py'
+      - 'source-lock.json'
+      - 'start.py'
+      - '.github/workflows/pilot.yml'
 permissions:
   contents: read
 concurrency:
-  group: pilot-${{ inputs.host }}-${{ inputs.task }}
+  group: pilot-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}-${{ inputs.host || 'all' }}-${{ inputs.task || 'tests' }}
   cancel-in-progress: false
 jobs:
   native:
-    if: inputs.task != 'tests' && github.event.repository.private == false && github.repository == 'AlexenderSokolov/Misaka-Desktop-Pilot'
+    if: github.event_name == 'workflow_dispatch' && inputs.task != 'tests' && github.event.repository.private == false && github.repository == 'AlexenderSokolov/Misaka-Desktop-Pilot'
     strategy:
       fail-fast: false
       matrix:
@@ -230,16 +248,25 @@ jobs:
       - name: Record build checksums
         run: Get-Content candidate/Desktop-SHA256SUMS*
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: checksums-${{ matrix.target }}-${{ matrix.runner }}
-          retention-days: 1
-          if-no-files-found: error
+          name: native-evidence-${{ matrix.target }}-${{ matrix.runner }}
+          retention-days: 7
+          if-no-files-found: warn
           path: |
             candidate/desktop-manifest*.json
             candidate/Desktop-SHA256SUMS*
+      - name: Upload manual full-build candidate packages
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.task == 'all'
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-${{ matrix.target }}-${{ matrix.runner }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: candidate/Misaka-Desktop-*
 
   tests:
-    if: inputs.task != 'native' && github.event.repository.private == false && github.repository == 'AlexenderSokolov/Misaka-Desktop-Pilot'
+    if: (github.event_name != 'workflow_dispatch' || inputs.task != 'native') && github.event.repository.private == false && github.repository == 'AlexenderSokolov/Misaka-Desktop-Pilot'
     strategy:
       fail-fast: false
       matrix:
@@ -259,6 +286,8 @@ jobs:
         with:
           persist-credentials: false
           path: source
+      - name: Prepare test log directory
+        run: New-Item -ItemType Directory -Force -Path test-logs | Out-Null
       - uses: actions/checkout@v4
         with:
           repository: Luciole-Studio/Misaka-Agent
@@ -319,9 +348,10 @@ jobs:
           MISAKA_HOME: ${{ runner.temp }}/misaka-test
           MISAKA_OFFLINE: "1"
         run: |
-          uv run --frozen --group dev --extra serve python scripts/check_desktop_actions.py --check
+          uv run --frozen --group dev --extra serve python scripts/check_desktop_actions.py --check 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/test-logs/action-registration.log"
           if ($LASTEXITCODE) { throw "Action registration drift" }
-          uv run --frozen --group dev --extra serve python -m pytest -q --tb=short tests/serve tests/test_release_packaging.py tests/test_native_research_delivery.py tests/test_context_tool_replay.py tests/test_offline_token_count.py tests/test_project_lcm.py::test_core_matches_namespace_import_seams_and_documented_fixes
+          uv run --frozen --group dev --extra serve python -m pytest -q --tb=short tests/serve tests/test_release_packaging.py tests/test_native_research_delivery.py tests/test_context_tool_replay.py tests/test_offline_token_count.py tests/test_project_lcm.py::test_core_matches_namespace_import_seams_and_documented_fixes 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/test-logs/agent-pytest.log"
+          if ($LASTEXITCODE) { throw "Agent tests failed" }
       - name: Install frozen web dependencies
         working-directory: gui
         run: pnpm install --frozen-lockfile
@@ -334,11 +364,12 @@ jobs:
       - name: Check the web client
         working-directory: gui
         run: |
-          pnpm run check
+          pnpm run check 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/test-logs/web-check.log"
           if ($LASTEXITCODE) { throw "Web check failed" }
-          pnpm run build
+          pnpm run build 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/test-logs/web-build.log"
           if ($LASTEXITCODE) { throw "Web build failed" }
-          python ../source/start.py --workspace .. --check
+          python ../source/start.py --workspace .. --check 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/test-logs/start-check.log"
+          if ($LASTEXITCODE) { throw "Workspace check failed" }
       - name: Browser integration on Linux
         if: runner.os == 'Linux'
         working-directory: gui
@@ -346,17 +377,32 @@ jobs:
           MISAKA_OFFLINE: "1"
           MISAKA_TEST_AGENT: ${{ github.workspace }}/agent
         run: |
-          pnpm exec playwright install chromium
+          pnpm exec playwright install chromium 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/test-logs/playwright-install.log"
           if ($LASTEXITCODE) { throw "Browser setup failed" }
-          pnpm exec playwright test e2e/live.spec.ts --trace off --reporter=list
+          pnpm exec playwright test e2e/live.spec.ts --trace off --reporter=list 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/test-logs/playwright.log"
+          if ($LASTEXITCODE) { throw "Browser integration failed" }
       - name: Check desktop lifecycle and protocol
         working-directory: gui/apps/desktop
         env:
           DEBUG: "pw:browser"
           MISAKA_DEV_AGENT_DIR: ${{ github.workspace }}/agent
         run: |
-          npm test
+          npm test 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/test-logs/desktop-unit.log"
           if ($LASTEXITCODE) { throw "Desktop unit tests failed" }
           if ('${{ matrix.runner }}' -eq 'ubuntu-24.04') {
             "On Ubuntu 24.04 the native job tests the installed GUI under X11. Run linux-jammy for the six npm Electron cases." >> $env:GITHUB_STEP_SUMMARY
-          } elseif ($IsLinux) { xvfb-run -a npm run test:e2e } else { npm run test:e2e }
+          } elseif ($IsLinux) {
+            xvfb-run -a npm run test:e2e 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/test-logs/desktop-e2e.log"
+            if ($LASTEXITCODE) { throw "Desktop end-to-end tests failed" }
+          } else {
+            npm run test:e2e 2>&1 | Tee-Object -FilePath "$env:GITHUB_WORKSPACE/test-logs/desktop-e2e.log"
+            if ($LASTEXITCODE) { throw "Desktop end-to-end tests failed" }
+          }
+      - name: Upload test logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-${{ matrix.target }}-${{ matrix.runner }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: test-logs/**
