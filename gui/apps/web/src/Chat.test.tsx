@@ -232,6 +232,40 @@ async function openChat(state: Session = current) {
 }
 const write = (label: string, value: string) =>
   fireEvent.change(screen.getByLabelText(label), { target: { value } })
+it('keeps the first imported material selected when a new workspace renders', async () => {
+  let created = false
+  const material = { id: 'book', name: '县志.md', kind: 'md', pages: 1, size: 100 }
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === paths.setup) return setup
+    if (url === paths.projects)
+      return { workspaces: created ? [{ id: 'w', name: '我的书房', createdAt: '' }] : [] }
+    if (url === paths.sources('w')) return { materials: [material] }
+    if (url === paths.sessions('w')) return { sessions: [] }
+    if (url === paths.questions('w')) return { interactions: [] }
+    if (url === paths.studies('w')) return { runs: [] }
+    if (url === '/workspaces/w/desk')
+      return { revision: 1, notes: [], runs: [], sampleId: null, localOnly: [] }
+    throw Error(url)
+  })
+  vi.spyOn(api, 'post').mockImplementation(async (url) => {
+    if (url === paths.projects) {
+      created = true
+      return { id: 'w', name: '我的书房', createdAt: '' }
+    }
+    throw Error(url)
+  })
+  vi.spyOn(api, 'file').mockResolvedValue(material)
+  launch()
+  await waitFor(() => expect(cache.getQueryState([paths.projects])?.status).toBe('success'))
+  fireEvent.change(screen.getByLabelText('导入文件'), {
+    target: { files: [new File(['七月初三大雨。'], '县志.md', { type: 'text/markdown' })] },
+  })
+  await screen.findByText('已导入 1 份材料')
+  await waitFor(() => expect(document.querySelector('.composer .file-chip')?.textContent).toContain('县志.md'))
+  await waitFor(() =>
+    expect(JSON.parse(sessionStorage.getItem('choice:w:home:')!).sourceIds).toEqual(['book']),
+  )
+})
 it('archives by project without persisting any message text and restores via search', async () => {
   const { post } = await openChat()
   write('研究问题', '还有另一本册子')

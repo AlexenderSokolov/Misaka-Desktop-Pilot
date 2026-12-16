@@ -284,6 +284,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
   const setupIssue = setup.provider === stepProvider ? stepIssue(provider, setup.model) : ''
   const draftKey = 'draft:' + (w || 'new') + ':' + current + ':' + focused.id
   const choiceKey = draftKey.replace('draft:', 'choice:')
+  const retiredChoiceKeys = useRef(new Set<string>())
   type PlanOptions = { methods: MethodChoice[]; members: string[]; deep: boolean }
   const [options, chooseOptions] = useState<{ key: string; options: PlanOptions }>()
   const planOptions = options?.key === draftKey ? options.options : { methods: [], members: [], deep: false }
@@ -305,6 +306,7 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
       (!w && workspaces.isFetching) ||
       current === 'example' ||
       current === 'desk' ||
+      retiredChoiceKeys.current.has(choiceKey) ||
       changing.current === choiceKey
     )
       return
@@ -686,13 +688,17 @@ export function App({ hello, demo, exit }: { hello: Hello; demo: boolean; exit: 
   async function ensureWorkspace() {
     if (w) return w
     const p = await api.post<Workspace>(paths.projects, { name: empty.name })
-    setDraft(draftKey.replace('draft:new:', 'draft:' + p.id + ':'), text)
+    const nextDraftKey = draftKey.replace('draft:new:', 'draft:' + p.id + ':')
+    const nextChoiceKey = choiceKey.replace('choice:new:', 'choice:' + p.id + ':')
+    setDraft(nextDraftKey, text)
     setDraft(draftKey, '')
-    setDraft(
-      choiceKey.replace('choice:new:', 'choice:' + p.id + ':'),
-      JSON.stringify({ mode, sourceIds: picked, options: toSave }),
-    )
+    setDraft(nextChoiceKey, JSON.stringify({ mode, sourceIds: picked, options: toSave }))
     setDraft(choiceKey, '')
+    // The draft and choice were migrated above. Do not restore the stale
+    // pre-upload choice again when the new workspace first renders.
+    retiredChoiceKeys.current.add(choiceKey)
+    changing.current = nextChoiceKey
+    restore(nextChoiceKey)
     choose(p.id)
     localWrite('workspace', p.id)
     await refresh(paths.projects)
