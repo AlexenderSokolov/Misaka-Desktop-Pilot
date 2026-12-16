@@ -60,7 +60,29 @@ test('live UI: import, offline query, citations, reload, export, new project iso
   )
   await expect(page.getByText('已导入 2 份材料')).toBeVisible({ timeout: 10000 })
   await expect(page.getByLabel('研究问题')).toHaveValue('七月 大雨')
+  await expect(page.locator('.composer .file-chip')).toHaveCount(2)
+  const submitted = page.waitForResponse(
+    (r) => r.url().endsWith('/commands') && r.request().method() === 'POST',
+  )
   await page.getByRole('button', { name: '发送', exact: true }).click()
+  const response = await submitted
+  const command = response.request().postDataJSON()
+  expect(command).toMatchObject({ action: 'extract', text: '七月 大雨' })
+  expect(command.sourceIds).toHaveLength(2)
+  const receipt = await response.json()
+  expect(receipt.status).toMatch(/^(accepted|completed)$/)
+  await expect
+    .poll(
+      () =>
+        page.evaluate(async (id) => {
+          const response = await fetch('/api/v1/receipts/' + id, {
+            headers: { Authorization: 'Bearer ' + sessionStorage.getItem('pair') },
+          })
+          return (await response.json()).status
+        }, receipt.requestId),
+      { message: 'local extract receipt reaches completed', timeout: 30000 },
+    )
+    .toBe('completed')
   await expect(page.getByText('本地检索 · 原文摘录')).toBeVisible({ timeout: 10000 })
   await page.getByRole('button', { name: '多窗', exact: true }).click()
   await expect(page.getByLabel('原文预览')).toBeVisible()
