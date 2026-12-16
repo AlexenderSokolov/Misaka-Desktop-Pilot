@@ -82,4 +82,4 @@ pnpm exec playwright test e2e/live.spec.ts --timeout=105000
 npm --prefix apps/desktop test
 ```
 
-历史重放另外依赖本机已授权副本，通过 `MISAKA_PILOT_ONLINE` 和 `MISAKA_PILOT_TRIALS` 指定。实际旧案中仍有评审处置与复核材料的缺口。用例运行成功只说明程序识别了相应问题。
+历史重放另外依赖本机已授权副本。进度重放需要 `MISAKA_PILOT_ONLINE` 与 `MISAKA_PILOT_REPLAY_MANIFEST`；交付重放还需要 `MISAKA_PILOT_TRIALS`。缺少对应变量时测试跳过。私有 JSON 清单提供 run ID、相对路径、SHA-256 和 `cases` 候选哈希。实际旧案中仍有评审处置与复核材料的缺口。用例运行成功只说明程序识别了相应问题。
