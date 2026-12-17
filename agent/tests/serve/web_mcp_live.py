@@ -436,7 +436,9 @@ class LiveStack:
 
     async def start(self) -> LiveStack:
         self.temp = tempfile.TemporaryDirectory(prefix="misaka-web-mcp-")
-        self.area = Path(self.temp.name)
+        # macOS /var and Windows short names redirect to another location; the service
+        # refuses a root whose resolved path differs from its absolute path.
+        self.area = Path(self.temp.name).resolve()
         self.stack.enter_context(patch.dict(os.environ, {}, clear=False))
         os.environ["MISAKA_HOME"] = str(self.area / "home")
         os.environ["MISAKA_OFFLINE"] = "0"
