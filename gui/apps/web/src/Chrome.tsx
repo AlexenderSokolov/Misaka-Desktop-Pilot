@@ -1,3 +1,4 @@
+import { tr, useLocale } from './locale'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   PanelLeftClose,
@@ -78,24 +79,52 @@ export function Menu({
   )
 }
 type BarProps = {
+  project?: string
+  work?: string
   folded: boolean
   toggle: () => void
   back?: () => void
   forward?: () => void
   children: ReactNode
 }
-export function AppBar({ folded, toggle, back, forward, children }: BarProps) {
+export function AppBar({ project, work, folded, toggle, back, forward, children }: BarProps) {
+  useLocale()
+  const [focused, setFocused] = useState(() => document.hasFocus())
+  useEffect(() => {
+    const sync = () => setFocused(document.hasFocus())
+    window.addEventListener('focus', sync)
+    window.addEventListener('blur', sync)
+    return () => {
+      window.removeEventListener('focus', sync)
+      window.removeEventListener('blur', sync)
+    }
+  }, [])
   return (
-    <div className="appbar">
+    <div className="appbar" data-focus={focused}>
       <Tool
-        label={folded ? '展开侧栏' : '收起侧栏'}
+        label={folded ? tr('展开侧栏') : tr('收起侧栏')}
         icon={folded ? PanelLeftOpen : PanelLeftClose}
         action={toggle}
       />
-      <Tool label="后退" icon={ArrowLeft} action={back || (() => {})} disabled={!back} />
-      <Tool label="前进" icon={ArrowRight} action={forward || (() => {})} disabled={!forward} />
+      <Tool label={tr('后退')} icon={ArrowLeft} action={back || (() => {})} disabled={!back} />
+      <Tool label={tr('前进')} icon={ArrowRight} action={forward || (() => {})} disabled={!forward} />
       {children}
-      <span className="window-name">MISAKA AGENT</span>
+      <span className="window-name" aria-hidden="true">
+        <img width="19" height="19" src="./brand.svg" alt="" />
+        <b>Misaka</b>
+        {project && (
+          <>
+            <span className="window-separator">/</span>
+            <span>{project}</span>
+          </>
+        )}
+        {work && (
+          <>
+            <span className="window-separator">/</span>
+            <span>{work}</span>
+          </>
+        )}
+      </span>
     </div>
   )
 }
@@ -104,11 +133,11 @@ export function LayoutSwitch({ multi, set }: { multi: boolean; set: (on: boolean
     <div className="switch">
       <button aria-pressed={!multi} onClick={() => set(false)}>
         <SquareDashed />
-        专注
+        {tr('专注')}
       </button>
       <button aria-pressed={multi} onClick={() => set(true)}>
         <PanelsTopLeft />
-        多窗
+        {tr('多窗')}
       </button>
     </div>
   )

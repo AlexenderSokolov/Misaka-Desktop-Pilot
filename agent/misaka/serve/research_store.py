@@ -112,8 +112,8 @@ def revision(con, rid, snapshot):
     return con.execute("SELECT revision FROM desktop_studies WHERE run_id=?", (rid,)).fetchone()[0]
 
 
-def study_folder(root, wid, ids, question):
-    sources = workspaces.context_for(root, wid, ids, question)
+def study_folder(root, wid, ids, question, *, excerpt=None):
+    sources = excerpt if excerpt is not None else workspaces.context_for(root, wid, ids, question)
     parent = workspaces.checked_child(root / "studies")
     folder = parent / secrets.token_hex(12)
     folder.mkdir(mode=0o700, parents=True)

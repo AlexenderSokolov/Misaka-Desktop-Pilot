@@ -75,6 +75,32 @@ def test_only_missing_review_replies_are_requested(lab, monkeypatch):
     assert meta["review_history"][1]["pending"] == []
 
 
+def test_long_candidate_reply_repair_uses_index_and_exact_base(lab, monkeypatch):
+    tid = review(lab, monkeypatch, 2)
+    text = ["The evidence remains inconclusive."] * 1000
+    text[327] = "A different interpretation must be considered."
+    original = "## Findings\n" + "\n".join(text) + "\n"
+    prompts = []
+
+    def write(prompt, send):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            send("candidate", markdown=original, resolutions=answers([1]))
+        else:
+            assert "Check item [2]" in prompt and "Check item [1]" not in prompt
+            assert "read_base_line" in prompt and "Findings" in prompt and len(prompt) < len(original) / 2
+            assert text[327] not in prompt
+            viewed = send("verify", read_base_line=329)
+            assert text[327] in viewed["content"][0]["text"]
+            with pytest.raises(ValueError):
+                send("unsafe", markdown="Only a fragment.\n")
+            send("reply", base_sha256=drafts.digest(original), edits=[], resolutions=answers([2]))
+        return None, "done", None
+
+    result = artifacts._adjudicate(lab, tid, write)
+    assert len(prompts) == 2 and result["content"].startswith(original)
+
+
 def test_limited_delivery_checks_output_and_keeps_receipts_without_claims(lab, monkeypatch):
     tid = review(lab, monkeypatch, 3)
     bad = "5.9% − 6.2% = +0.3 个百分点"
@@ -192,3 +218,52 @@ def test_bundle_cannot_substitute_a_different_source_after_delivery(trial):
     bundle.final_bundle(con, run)
     assert "← `sources/册/data.txt`" not in manifest.read_text(encoding="utf8")
     assert "bundle_changed" in {i["code"] for i in verification.verify(con, run)["issues"]}
+
+
+@pytest.mark.parametrize("tamper", ["stripped", "submission", "appendix"])
+def test_stripped_or_forged_review_receipt_cannot_pass_delivery_verification(lab, monkeypatch, tamper):
+    tid = review(lab, monkeypatch, 2)
+
+    def write(prompt, send):
+        send("candidate", markdown=BASE, resolutions=answers([1, 2]))
+        return None, "done", None
+
+    final = artifacts._adjudicate(lab, tid, write)
+    meta = json.loads(runs.artifact(lab.con, final["artifact"])["metadata_json"])
+    assert final["content"].count("评审原意见") == 0 and "## 评审意见与处置" in final["content"]
+    bundle.final_bundle(lab.con, lab.run)
+    assert "review_changed" not in {i["code"] for i in verification.verify(lab.con, lab.run)["issues"]}
+    content = final["content"]
+    changed = dict(meta)
+    if tamper == "stripped":
+        content = BASE + "\n"
+        changed.update(resolutions=[], pending_review=[])
+    elif tamper == "submission":
+        changed.update(review_submission_id=(meta["review_submission_id"] or 0) + 1)
+    else:
+        content = content.replace("Checked original section 1.", "Checked original section 99.")
+    changed["delivered_sha256"] = drafts.digest(content)
+    runs.write_text(lab.con, lab.run["id"], "final", "Final", runs.run_path(lab.run, "final.md"),
+                    content, metadata=changed)
+    bundle.final_bundle(lab.con, lab.run)
+    checked = verification.verify(lab.con, lab.run)
+    assert "review_changed" in {i["code"] for i in checked["issues"]}
+    assert checked["quality"] == "needs_revision"
+
+
+def test_stale_review_replies_do_not_attach_to_a_newer_candidate(lab, monkeypatch):
+    tid = review(lab, monkeypatch, 1)
+    draft = report._checkpoint(lab.con, lab.run, "draft")
+    receipt = report.review_receipt(lab.con, lab.run, draft, tid)
+    newer = report._save(lab.con, lab.run, "draft", "Revised draft after the review.\n")
+    assert newer["sha256"] != draft["sha256"]
+    with pytest.raises(ValueError, match="target"):
+        report.review_receipt(lab.con, lab.run, newer, tid)
+    with pytest.raises(ValueError, match="target"):
+        report.finalize(lab.con, lab.run, {}, object(), review_task_id=tid)
+    old = {"target": {"review_submission_id": receipt["submission_id"], "sha256": draft["sha256"]},
+           "markdown": BASE, "resolutions": answers([1])}
+    new_target = {"review_submission_id": receipt["submission_id"] + 1, "sha256": newer["sha256"]}
+    stale = {"target": new_target, "markdown": BASE, "retain_resolutions": True}
+    assert adjudication.inherit(old, stale).get("resolutions", []) == []
+    assert len(adjudication.inherit({**old, "target": new_target}, stale)["resolutions"]) == 1

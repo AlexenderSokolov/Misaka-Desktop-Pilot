@@ -31,6 +31,7 @@ jobs:
           python scripts/build_desktop.py --verify-only
           uv sync --locked --group dev --extra serve
           uv run --frozen --group dev --extra serve python scripts/export_gui_contract.py --check
+          uv run --frozen --group dev --extra serve python scripts/check_desktop_actions.py --check
       - name: Exercise isolated service and packaging tests
         env:
           MISAKA_OFFLINE: "1"

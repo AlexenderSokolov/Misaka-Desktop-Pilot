@@ -112,6 +112,30 @@ def test_reading_a_saved_section_is_not_a_write():
     assert [a for a in actions if a] == ["save", "change", "pause"]
 
 
+def test_new_rows_defeat_compaction_pause_and_verified_pressure_protects_cost():
+    entries = {}
+    manager = SimpleNamespace(leaf="initial", getEntry=entries.get)
+    manager.getLeafId = lambda: manager.leaf
+    guard = DraftReads(manager)
+
+    def read(i, text):
+        entries[str(i)] = {"type": "compaction", "parentId": manager.leaf,
+                           "details": {"contextChange": "overflow_recovery"}}
+        manager.leaf = str(i)
+        return guard.observe(_turn(i, text))
+
+    assert read(0, _rows()) is None
+    assert [read(i, _rows()) for i in range(1, 6)] == [None, None, "save", None, None]
+    assert read(6, _rows() + "\n−0.3") != "pause"
+    assert guard.replayed == guard.recoveries == 0
+    warnings = [read(i, _rows() + "\n−0.3") for i in range(7, 13)]
+    assert "save" in warnings[:-1]
+    assert warnings[-1] == "pause"
+    assert guard.observe(_turn(13, "保存第 1 节", name="misaka_research_report",
+                               args={"markdown": "已复算的节。", "base_version": 0, "final": False})) is None
+    assert guard.replayed == guard.recoveries == 0
+
+
 @pytest.mark.parametrize("tool, source, locator", [
     ("read", {"path": "table.xlsx"}, "cell_range"),
     ("doc_read", {"doc_id": "source"}, "pages"),

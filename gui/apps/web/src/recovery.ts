@@ -1,4 +1,5 @@
 import { ServiceError, type Message, type Receipt } from './api'
+import { tr } from './locale'
 export interface StateBridge {
   loadState(): Promise<Record<string, string>>
   saveState(key: string, value: string): Promise<void>
@@ -20,15 +21,41 @@ export function getState(k: string) {
     return memory.get(k) ?? ''
   }
 }
+const saving = new Set<Promise<void>>()
+const unsaved = new Set<string>()
 const flush = (k: string) => {
   clearTimeout(timers.get(k))
   timers.delete(k)
-  return bridge!.saveState(k, memory.get(k) ?? '')
+  const task = bridge!.saveState(k, memory.get(k) ?? '')
+  saving.add(task)
+  void task
+    .then(
+      () => unsaved.delete(k),
+      () => unsaved.add(k),
+    )
+    .finally(() => saving.delete(task))
+  return task
 }
 if (typeof window !== 'undefined')
   window.addEventListener('pagehide', () => {
     for (const k of timers.keys()) void flush(k).catch(() => {})
   })
+export async function flushState() {
+  if (!bridge) return
+  await Promise.all([...new Set([...timers.keys(), ...unsaved])].map(flush))
+  await Promise.all([...saving])
+  if (unsaved.size || timers.size) throw new Error(tr('草稿仍未写入，已暂停更新。'))
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('misaka:flush-before-update', () => {
+    void flushState()
+      .then(
+        () => window.misakaDesktop?.updates?.('flushed', 'yes'),
+        () => window.misakaDesktop?.updates?.('flushed', 'no'),
+      )
+      .catch(() => {})
+  })
+}
 // Never cache a pasted credential as an ordinary question. The user can
 // still edit the text in the open composer and remove the sensitive part.
 export function credentialInDraft(text: string) {

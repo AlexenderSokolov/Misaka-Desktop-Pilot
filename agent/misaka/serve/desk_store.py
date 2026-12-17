@@ -6,12 +6,15 @@ import json
 import os
 import secrets
 from contextlib import closing, contextmanager
+from itertools import pairwise
 from pathlib import Path
 
 import psutil
 from starlette.exceptions import HTTPException
 
+from misaka.core.research import desk_scope
 from misaka.core.research.desk import SAMPLE
+from misaka.core.research.desk_evidence import layer_digest
 from misaka.core.research.desk_tools import releasable
 from misaka.serve import sources, workspaces
 
@@ -119,6 +122,7 @@ def read(root, wid):
         for record in state["runs"]:
             if record["status"] == "running" and not alive(record.get("_owner")):
                 from misaka.serve import desk_board
+                record["_lostOwner"] = bool(record.get("_owner") and record.get("_lease"))
                 settle_unknown(record)
                 desk_board.stop(db, record)
                 record.update(status="interrupted", phase="意外中断，等待确认", _owner=None, _attempt=None)
@@ -128,11 +132,30 @@ def read(root, wid):
         return state
 
 
-def public(state):
+def can_reopen(run, entry):
+    """Only a dead writer *between* steps can leave a safe continuation."""
+    if (not entry or run["status"] != "interrupted" or not run.get("_lostOwner")
+            or not run.get("nativeRunId") or run.get("_approvedEntry") != entry
+            or run.get("practice") or run.get("_owner") or run.get("_attempt") or run.get("_lease")
+            or not run.get("planVersion") or run.get("_approvedVersion") != run["planVersion"]
+            or not run.get("limit")):
+        return False
+    completed = len(run["_sealed"])
+    return (0 < len(run["stages"]) - completed <= run["limit"] - run["used"]
+            and run["used"] == completed
+            and sum(r["status"] == "completed" for r in run["receipts"]) == completed
+            and all(r["status"] in ("completed", "unsent") and not r.get("invalid")
+                    for r in run["receipts"]))
+
+
+def public(state, entry=None):
     runs = []
     for run in state["runs"]:
         safe = {k: v for k, v in run.items() if not k.startswith("_")}
+        if "materials" in run:
+            safe["materials"] = [{k: v for k, v in g.items() if k != "layers"} for g in run["materials"]]
         safe["canClose"] = run["status"] in ("stopped", "interrupted") and releasable(run)
+        safe["canResumeOnOpen"] = can_reopen(run, entry)
         runs.append(safe)
     return {**state, "runs": runs}
 
@@ -155,13 +178,53 @@ def page_numbers(item):
     return range(item["first"], item["last"] + 1)
 
 
+def freeze_materials(root, wid, state, plan):
+    first = {"sourceId": plan.sourceId, "ranges": [s.model_dump() for s in plan.ranges]
+             if plan.ranges else [{"first": plan.first, "last": plan.last}]}
+    grants = [m.model_dump() for m in plan.materials] if plan.materials else [first]
+    if (grants[0]["sourceId"] != plan.sourceId or grants[0]["ranges"][0]["first"] != plan.first
+            or grants[0]["ranges"][-1]["last"] != plan.last or plan.ranges and grants[0] != first):
+        raise HTTPException(400, "材料 1 与计划首项不一致，请检查授权页段。")
+    ids = [g["sourceId"] for g in grants]
+    if len(set(ids)) != len(ids):
+        raise HTTPException(400, "请把同一份材料的页段合并。")
+    if not plan.practice:
+        require_shareable(state, ids)
+    workspace, selected = workspaces.selected(root, wid, ids)
+    total = 0
+    for number, (grant, source) in enumerate(zip(grants, selected, strict=True), 1):
+        spans = grant["ranges"]
+        if (source.id != grant["sourceId"] or any(not 1 <= s["first"] <= s["last"] <= source.pages for s in spans)
+                or any(a["last"] >= b["first"] for a, b in pairwise(spans))):
+            raise HTTPException(400, f"请检查材料 {number} 的页段，按先后顺序选择不重叠的文件页。")
+        total += sum(s["last"] - s["first"] + 1 for s in spans)
+        if total > 500:
+            raise HTTPException(400, "本次研究获准页数合计不能超过 500 页。")
+        source.path(workspace)
+        allowed = page_numbers(grant)
+        grant.update(number=number, first=spans[0]["first"], last=spans[-1]["last"], name=source.name,
+                     sourceVersion=source.digest,
+                     printedPages={str(n): source.labels[n] for n in allowed if n in source.labels},
+                     layers={str(n): layer_digest(source.text(workspace, n)) for n in allowed})
+        grant["layerVersion"] = request_digest(grant["layers"])
+    return grants
+
+
 def permitted(root, wid, run):
-    workspace, source = material(root, wid, run["sourceId"])
-    if source.digest != run["sourceVersion"]:
-        raise HTTPException(409, "材料已换版，请重新确定范围。")
-    # Do not resolve even the text of a page outside the approved interval.
-    pages = {n: source.text(workspace, n) for n in page_numbers(run)}
-    return source, pages
+    grants = desk_scope.materials(run)
+    workspace, selected = workspaces.selected(root, wid, [g["sourceId"] for g in grants])
+    pages = {}
+    for number, (grant, source) in enumerate(zip(grants, selected, strict=True), 1):
+        source.path(workspace)
+        if (grant.get("number", 1) != number or source.id != grant["sourceId"]
+                or source.digest != grant["sourceVersion"]):
+            raise HTTPException(409, "材料已换版，请重新确定范围。")
+        for n in page_numbers(grant):
+            text = source.text(workspace, n)
+            if "layers" in grant and layer_digest(text) != grant["layers"].get(str(n)):
+                raise HTTPException(409, "材料文字层已变，请重新选择并批准材料。")
+            pages[desk_scope.key(run, number, n)] = text
+    return selected[0], pages
 
 
 def sample(db, state, root, wid):
@@ -200,25 +263,40 @@ def upsert_note(state, data, source, page):
     if note.get("quote") != data.quote:
         for key in ("start", "end", "layer", "paragraphId"):
             note.pop(key, None)
-    note.update(quote=data.quote, question=data.question, text=data.text, version=note["version"] + 1)
+    note.update(quote=data.quote, question=data.question, text=data.text, version=note["version"] + 1,
+                layer=layer_digest(page))
 
 
-def freeze(state, plan, source):
-    allowed = set(page_numbers(plan.model_dump()))
+def _coverage(grants):
+    return {(g["sourceId"], g["sourceVersion"], n): g.get("layers", {}).get(str(n))
+            for g in grants for n in page_numbers(g)}
+
+
+def _includes(coverage, parent, version):
+    if parent["status"] not in ("done", "limited") or not 1 <= version <= len(parent["versions"]):
+        return False
+    # A paragraph carried back to reading can depend on any of the prior
+    # authorized pages, including a document other than the anchor's.
+    return all(k in coverage and (not digest or coverage[k] == digest)
+               for k, digest in _coverage(desk_scope.materials(parent)).items())
+
+
+def freeze(state, plan, grants):
+    allowed = _coverage(grants)
+    numbers = {g["sourceId"]: g["number"] for g in grants}
     choices = []
     seen = set()
     for item in plan.chosen:
         note = find(state["notes"], item.noteId, "找不到该条笔记。")
         if note["runId"]:
             parent = find(state["runs"], note["runId"])
-            if (parent["status"] not in ("done", "limited") or parent["sourceId"] != source.id
-                    or parent["sourceVersion"] != source.digest
-                    or not allowed.issuperset(page_numbers(parent))
-                    or not 1 <= note["runVersion"] <= len(parent["versions"])):
+            if not _includes(allowed, parent, note["runVersion"]):
                 raise HTTPException(403, "重读记录的原研究已撤权或不在本次完整授权范围内。")
-        if (note["sourceId"] != source.id or note["sourceVersion"] != source.digest
-                or note["page"] not in allowed):
+        location = note["sourceId"], note["sourceVersion"], note["page"]
+        if location not in allowed:
             raise HTTPException(403, "笔记出处不在授权范围内。")
+        if note.get("layer") and note["layer"] != allowed[location]:
+            raise HTTPException(409, "笔记与当前材料文字层不一致，请重新核对原句。")
         if item.noteVersion is not None and item.noteVersion != note["version"]:
             raise HTTPException(409, "笔记已更新，请对照后重新选取。")
         if not item.value.strip() or item.value not in note[item.part]:
@@ -226,22 +304,25 @@ def freeze(state, plan, source):
         if (item.noteId, item.part) in seen:
             raise HTTPException(400, "请勿重复交接。")
         seen.add((item.noteId, item.part))
-        choices.append({**item.model_dump(), "noteVersion": note["version"], "page": note["page"],
-                        "origin": note["runId"], "originVersion": note.get("runVersion")})
+        choice = {**item.model_dump(), "noteVersion": note["version"], "page": note["page"],
+                  "sourceId": note["sourceId"], "sourceNumber": numbers[note["sourceId"]],
+                  "origin": note["runId"], "originVersion": note.get("runVersion")}
+        if note["runId"]:
+            choice["originNumbers"] = [numbers[m["sourceId"]] for m in desk_scope.materials(parent)]
+        choices.append(choice)
     return choices
 
 
 def validate_origins(state, run):
+    grants = desk_scope.materials(run)
     if not run["practice"]:
-        require_shareable(state, [run["sourceId"]])
+        require_shareable(state, [g["sourceId"] for g in grants])
+    allowed = _coverage(grants)
     for item in run["chosen"]:
         if not item.get("origin"):
             continue
         parent = find(state["runs"], item["origin"])
-        if (parent["status"] not in ("done", "limited")
-                or parent["sourceVersion"] != run["sourceVersion"]
-                or not set(page_numbers(run)).issuperset(page_numbers(parent))
-                or not 1 <= item["originVersion"] <= len(parent["versions"])):
+        if not _includes(allowed, parent, item["originVersion"]):
             raise HTTPException(403, "重读记录的原授权已变化。")
 
 

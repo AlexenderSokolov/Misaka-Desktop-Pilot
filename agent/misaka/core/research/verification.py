@@ -568,9 +568,18 @@ def _published_assertions(check, metadata, markdown):
         check.issue("reproduction_changed", "A rechecked result no longer matches the candidate or its sources.",
                     risk="version_conflict")
 
-    decisions = metadata.get("resolutions")
+    decisions = metadata.get("resolutions") or []
     pending = metadata.get("pending_review", [])
-    if not decisions and not pending:
+    # Older restricted finals predate pending_review and were disclosed as limited
+    # with their original error list; their missing dispositions are not a forgery.
+    legacy = (not decisions and not pending and metadata.get("review_task_id") is not None
+              and "pending_review" not in metadata and metadata.get("quality") == "limited"
+              and bool(metadata.get("errors"))
+              and set(metadata) <= {"artifact", "sha256", "review_task_id", "review_generation",
+                                    "review_submission_id", "quality", "resolutions", "repairs", "limitations",
+                                    "candidate_sha256", "checks", "errors", "changes"}
+              and "## 评审意见与处置" not in markdown)
+    if not decisions and not pending and not legacy and metadata.get("review_task_id") is None:
         return markdown
     try:
         draft = runs.artifact(check.con, metadata["artifact"])
@@ -580,10 +589,12 @@ def _published_assertions(check, metadata, markdown):
         numbers = [d["issue"] for d in decisions]
         if (metadata["review_submission_id"] != receipt["submission_id"]
                 or metadata["review_generation"] != receipt["generation"]
-                or sorted([*pending, *numbers]) != list(range(1, len(receipt["issues"]) + 1))
+                or (not legacy and sorted([*pending, *numbers]) != list(range(1, len(receipt["issues"]) + 1)))
                 or any(d["task_id"] != receipt["task_id"] or d["generation"] != receipt["generation"]
                        or d["submission_id"] != receipt["submission_id"] for d in decisions)):
             raise ValueError("Different receipt.")
+        if legacy:
+            return markdown
         if metadata.get("restricted"):
             if not markdown.endswith(adjudication.restricted_appendix(decisions, pending)):
                 raise ValueError("Missing restricted appendix.")

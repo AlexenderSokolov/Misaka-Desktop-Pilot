@@ -1,5 +1,10 @@
 import type * as Wire from './generated'
+export * from './skills'
 export type Hello = Omit<Wire.Hello, 'apiMajors'> & { apiMajors: number[] }
+export type ServiceCatalog = Wire.ServiceCatalog
+export type ServiceOperation = Wire.OperationSpec
+export type McpProviderCapability = Wire.ProviderCapability
+export type ServiceCoverage = Wire.CoverageSpec
 export interface Workspace {
   id: string
   name: string

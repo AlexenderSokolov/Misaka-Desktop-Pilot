@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from contextvars import ContextVar
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
@@ -18,7 +19,9 @@ from misaka.ai.providers import step5_air
 from misaka.ai.types import Context, SimpleStreamOptions, UserMessage
 from misaka.cli import auth_overview
 from misaka.config import current_config, home, profiles
+from misaka.core import system_vault
 from misaka.core.auth_storage import AuthStorage, ReadOnlyAuthStorage
+from misaka.core.model_controls import capability
 from misaka.core.model_resolver import findExactModelReferenceMatch
 from misaka.core.model_runtime import ModelRuntime
 from misaka.core.network import roster
@@ -30,6 +33,10 @@ _FEATURED = (
     "minimax-cn", "xai", "mistral", "openrouter", step5_air.PROVIDER,
 )
 
+# A service may project a workspace's defaults onto a read-only status snapshot.
+# CLI setup remains independent of the optional server dependencies.
+setup_transform = ContextVar("setup_transform", default=None)
+
 
 class SetupProvider(BaseModel):
     id: str
@@ -39,6 +46,8 @@ class SetupProvider(BaseModel):
     baseUrl: str | None = None
     credentialEnv: str | None = None
     envAvailable: bool | None = None
+    credentialStorage: Literal["system", "file", "external", "none"] = "none"
+    credentialRevision: str | None = None
 
 
 class SetupStatus(BaseModel):
@@ -50,6 +59,7 @@ class SetupStatus(BaseModel):
     sisters: list[str]
     sisterModels: dict[str, str]
     providers: list[SetupProvider]
+    modelCapabilities: dict[str, dict] = Field(default_factory=dict)
 
 
 class SetupChange(BaseModel):
@@ -57,7 +67,9 @@ class SetupChange(BaseModel):
 
     provider: str = Field(min_length=1, max_length=128)
     model: str = Field(min_length=1, max_length=512)
+    expectedFingerprint: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     apiKey: SecretStr | None = Field(default=None, repr=False, exclude=True, max_length=4096)
+    storage: Literal["system"] | None = None
 
     @field_validator("apiKey")
     @classmethod
@@ -66,7 +78,7 @@ class SetupChange(BaseModel):
             return None
         # AuthStorage also understands CLI shell commands and environment
         # templates. A web form must never introduce either into the home.
-        if (isCommandConfigValue(value) or "$" in value
+        if (isCommandConfigValue(value) or "$" in value or value.startswith(system_vault.PREFIX)
                 or any(not "!" <= char <= "~" for char in value)):
             raise ValueError("Expected a literal API key")
         return SecretStr(value)
@@ -77,6 +89,12 @@ class SetupSister(BaseModel):
 
     id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$")
     specialty: str = Field(default="", max_length=256, pattern=r"^[^\x00-\x1f\x7f]*$")
+
+
+class RemoveKey(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
+    provider: str = Field(min_length=1, max_length=128)
+    credentialRevision: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
 class SetupVerification(BaseModel):
@@ -119,7 +137,8 @@ async def _runtime() -> tuple[ModelRuntime, ReadOnlyAuthStorage]:
 
 
 async def inspect_setup() -> SetupStatus:
-    runtime, _ = await _runtime()
+    runtime, credentials = await _runtime()
+    saved = credentials.load()
     cfg = current_config()
     provider, model = cfg["provider"], cfg["default_model"]
     default = f"{provider}/{model}"
@@ -128,24 +147,41 @@ async def inspect_setup() -> SetupStatus:
     status = runtime.getProviderAuthStatus(provider)
     available = runtime.hasConfiguredAuth(provider) and selected is not None
     providers = []
-    for pid in dict.fromkeys((*_FEATURED, provider)):
+    capabilities = {}
+    managed = [p.id for p in runtime.getProviders() if p.id.startswith("desktop-")]
+    for pid in dict.fromkeys((*_FEATURED, provider, *managed)):
         entry = runtime.getProvider(pid)
         models = runtime.getModels(pid)
         if entry is None or not models or auth_overview.missing_sdk_extras(runtime, pid):
             continue
         choices = model_choices(models, model if pid == provider else None)
-        extra = {}
+        record = saved.get(pid, {})
+        removable = record.get("type") == "api_key" and bool(record.get("key"))
+        protected = removable and record["key"].startswith(system_vault.PREFIX)
+        extra = {
+            "credentialStorage": "system" if protected else "file" if removable else
+                "external" if runtime.hasConfiguredAuth(pid) else "none",
+            "credentialRevision": system_vault.revision(record) if removable else None,
+        }
         if pid == step5_air.PROVIDER:
             choices = [m for m in choices if m.id == step5_air.MODEL and m.baseUrl.rstrip("/") == step5_air.URL]
             if not choices:
                 continue
-            extra = dict(baseUrl=step5_air.URL, credentialEnv=step5_air.ENV,
+            extra.update(baseUrl=step5_air.URL, credentialEnv=step5_air.ENV,
                          envAvailable=bool(os.getenv(step5_air.ENV, "").strip()))
+        else:
+            from urllib.parse import urlsplit
+            endpoints = {item.baseUrl for item in choices}
+            if len(endpoints) == 1 and (endpoint := next(iter(endpoints))):
+                parsed = urlsplit(endpoint)
+                if parsed.scheme in ("http", "https") and parsed.hostname and not parsed.username:
+                    extra["baseUrl"] = f"{parsed.scheme}://{parsed.netloc}"
+        capabilities.update({f"{pid}/{item.id}": capability(item) for item in choices})
         providers.append(SetupProvider(
             id=pid, name=entry.name or pid, models=[item.id for item in choices],
             hasCredential=runtime.hasConfiguredAuth(pid), **extra,
         ))
-    return SetupStatus(
+    result = SetupStatus(
         configured=available and not auth_overview.missing_sdk_extras(runtime, provider),
         hasCredential=bool(status.configured or status.source),
         provider=provider, model=model,
@@ -153,8 +189,10 @@ async def inspect_setup() -> SetupStatus:
         sisters=sisters,
         sisterModels={sid: profiles.pinned_model(home.path("profiles_root") / sid) or default
                       for sid in sisters},
-        providers=providers,
+        providers=providers, modelCapabilities=capabilities,
     )
+    transform = setup_transform.get()
+    return transform(result) if transform else result
 
 
 async def _validate(change: SetupChange) -> tuple[ModelRuntime, ReadOnlyAuthStorage]:
@@ -162,9 +200,17 @@ async def _validate(change: SetupChange) -> tuple[ModelRuntime, ReadOnlyAuthStor
     provider = runtime.getProvider(change.provider)
     if provider is None or runtime.getModel(change.provider, change.model) is None:
         raise SetupProblem("请从本机模型列表中选择服务和模型。")
+    if change.expectedFingerprint is not None:
+        resolved = runtime.getModel(change.provider, change.model)
+        if capability(resolved)["fingerprint"] != change.expectedFingerprint:
+            raise SetupProblem("接收地址或模型能力已改变，未发送或保存。请重新检查服务。")
+    if change.provider.startswith("desktop-") and change.apiKey is not None and change.storage != "system":
+        raise SetupProblem("请使用系统保护保存兼容服务密钥。")
+    if change.provider.startswith("desktop-chatgpt-") and change.apiKey is not None:
+        raise SetupProblem("ChatGPT 订阅只接受本机账户授权，不允许填入 API 密钥。")
     if change.provider == step5_air.PROVIDER:
-        if change.apiKey is not None or not os.getenv(step5_air.ENV, "").strip():
-            raise SetupProblem("请在本机设置 STEP_5_API 并重新启动应用。")
+        if change.apiKey is not None and change.storage != "system":
+            raise SetupProblem("请使用新版设置中的系统凭据存储连接 Step-5。")
         try:
             step5_air.check_endpoint(runtime.getModel(change.provider, change.model))
         except ValueError:
@@ -269,21 +315,50 @@ async def apply_setup(change: SetupChange) -> SetupStatus:
     else:
         previous = manager.getGlobalSettings()
         saved = False
+        old_key = ""
+        new_key = change.apiKey.get_secret_value()
+        if change.storage == "system":
+            try:
+                new_key = await asyncio.to_thread(system_vault.protect, change.provider, new_key)
+            except system_vault.StoreUnavailable:
+                raise SetupProblem("无法使用系统凭据存储。请解锁钥匙串或密钥环，Linux 还需安装 secret-tool。没有保存密钥。") from None
 
         async def update(current):
-            nonlocal saved
+            nonlocal saved, old_key
+            if isinstance(current, ApiKeyCredential):
+                old_key = current.key or ""
+            elif current is not None:
+                raise SetupProblem("此服务已由登录账户管理，请先处理现有账户。")
             # AuthStorage holds its lock and commits only after this returns.
             # Failed settings writes therefore leave the old key untouched.
             await _set_default(manager, change)
             saved = True
-            return credential_with_key(current, change.apiKey.get_secret_value())
+            return credential_with_key(current, new_key)
 
         try:
             await AuthStorage.create().modify(change.provider, update)
         except BaseException:
             if saved:
                 _restore_default(manager, previous, change)
+            await asyncio.to_thread(system_vault.forget, change.provider, new_key)
             raise
+        if old_key != new_key:
+            await asyncio.to_thread(system_vault.forget, change.provider, old_key)
+    return await inspect_setup()
+
+
+async def remove_key(change: RemoveKey) -> SetupStatus:
+    _, credentials = await _runtime()
+    item = credentials.load().get(change.provider, {})
+    if ((change.provider not in (*_FEATURED, current_config()["provider"]) and not change.provider.startswith("desktop-"))
+            or item.get("type") != "api_key"
+            or not item.get("key") or system_vault.revision(item) != change.credentialRevision):
+        raise ValueError("Credential changed")
+    await AuthStorage.create().delete(change.provider, expected_revision=change.credentialRevision)
+    try:
+        await asyncio.to_thread(system_vault.forget, change.provider, item["key"])
+    except system_vault.StoreUnavailable:
+        raise SetupProblem("Misaka 已断开凭据，请在系统凭据存储中确认旧密钥是否已移除。") from None
     return await inspect_setup()
 
 

@@ -1,10 +1,12 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, cache, err, id, paths, refresh, saveBlob, ServiceError, url, type Notify } from '../api'
+import { tr } from '../locale'
 
 type NoteFields = { sourceId: string; page: number; quote: string; text: string; question: string }
 export type PageRange = { first: number; last: number }
 export type PrivateNote = NoteFields & {
+  required?: Grant[]
   id: string
   version: number
   sourceVersion?: string
@@ -18,9 +20,26 @@ export type PrivateNote = NoteFields & {
   ranges?: PageRange[]
 }
 export type Selection = { noteId: string; noteVersion: number; part: 'question' | 'text'; value: string }
+export type Grant = {
+  sourceId: string
+  ranges: PageRange[]
+  name?: string
+  number?: number
+  sourceVersion?: string
+}
 export interface Plan extends PageRange {
+  generationSettings?: import('../api').Generation
+  rolesGeneration?: Record<string, import('../api').Generation>
+  generationResolved?: Record<string, import('../api').Generation & { endpoint: string; requested: string }>
+  materials?: Grant[]
+  allowSupplement?: boolean
+  replacesRunId?: string
+  replacedBy?: string
+  method?: { id: string; version: string; role: string; title?: string } | null
   sourceId: string
   ranges?: PageRange[]
+  outputLanguage?: 'zh-CN' | 'en' | 'ja'
+  derivedFrom?: string
   planVersion?: number
   question: string
   mode: 'standard' | 'deep'
@@ -43,6 +62,7 @@ export const relations = {
   pending: '待核',
 }
 export type Check = {
+  sourceId?: string
   paragraphId: string
   page: number
   quote: string
@@ -64,6 +84,7 @@ export type Evidence = Partial<Check> & {
   checkedBy?: string
 }
 export type Issue = {
+  sourceId?: string
   question: string
   decision: string
   reason: string
@@ -73,7 +94,13 @@ export type Issue = {
   check?: string
   checkedBy?: string
 }
-export type IssueCheck = { index: number; decision: '修订' | '保留' | '暂不采纳' | '待核'; reason: string }
+export const pendingIssueDecision = '待核'
+export const issueDecisions = [pendingIssueDecision, '修订', '保留', '暂不采纳'] as const
+export type IssueCheck = {
+  index: number
+  decision: (typeof issueDecisions)[number]
+  reason: string
+}
 export type Draft = {
   version: number
   body: string
@@ -101,6 +128,13 @@ export type Edition = {
   links?: { noteId: string; noteVersion: number; part: string; page: number; paragraphIds: string[] }[]
 }
 export type Receipt = {
+  toolRequest?: string
+  contextUsage?: import('../api').ContextUsage
+  pageCoverage?: { sourceNumber: number; page: number; length: number; ranges: [number, number][] }[]
+  method?: Plan['method']
+  locations?: { sourceId: string; page: number }[]
+  selectedLocations?: { sourceId: string; page: number }[]
+  directoryLocations?: { sourceId: string; page: number }[]
   id: string
   by: string
   model: string
@@ -123,11 +157,24 @@ export type Receipt = {
   status: 'reserved' | 'completed' | 'unknown' | 'unsent'
 }
 export interface DeskRun extends Plan {
+  extension?: import('./Assignments').Extension
+  extensions?: import('./Assignments').Extension[]
+  workspaceId?: string
+  toolRequest?: import('../ToolBindings').ToolRequest
+  toolBindings?: { requires: string[] }
+  toolHistory?: { id: string; tool: string; role: string; state: string; index: number }[]
   id: string
   nativeRunId?: string
   canClose?: boolean
+  canResumeOnOpen?: boolean
   sourceVersion?: string
-  stages?: { kind: string; by: string; label: string; readPages?: number[] }[]
+  stages?: {
+    kind: string
+    by: string
+    label: string
+    extra?: import('./Assignments').Extension
+    readPages?: number[]
+  }[]
   receipts?: Receipt[]
   limits?: { max_depth: number; max_nodes: number }
   used: number
@@ -141,6 +188,7 @@ export interface DeskRun extends Plan {
     by: string
     question: string
     page: number
+    sourceId?: string
     status: 'queued' | 'sent' | 'answered'
     answer?: string
   }[]
@@ -152,7 +200,7 @@ export interface DeskRun extends Plan {
   proposals?: Proposal[]
   adopted: number | null
   archived?: { number: number; body: string; by: string }[]
-  chosen: (Selection & { page: number; noteVersion: number })[]
+  chosen: (Selection & { sourceId?: string; page: number; noteVersion: number })[]
 }
 export interface DeskState {
   revision: number
@@ -160,6 +208,11 @@ export interface DeskState {
   notes: PrivateNote[]
   runs: DeskRun[]
   sampleId: string | null
+}
+export function grants(run: DeskRun): Grant[] {
+  return run.materials?.length
+    ? run.materials
+    : [{ sourceId: run.sourceId, ranges: allowed(run), number: 1, sourceVersion: run.sourceVersion }]
 }
 export const statuses = {
   planned: '待批准',
@@ -172,12 +225,23 @@ export const statuses = {
 }
 type Command =
   | { action: 'sample' }
+  | {
+      action: 'proposeExtension'
+      runId: string
+      by: string
+      sourceId: string
+      page: number
+      question: string
+      planVersion: number
+    }
+  | { action: 'decideExtension'; runId: string; proposalId: string; accept: boolean; planVersion: number }
+  | { action: 'declineSupplement'; runId: string }
   | { action: 'privacy'; sourceId: string; localOnly: boolean }
   | ({ action: 'note'; noteId?: string } & NoteFields)
   | ({ action: 'plan' } & Plan)
   | { action: 'approve'; runId: string; planVersion?: number }
-  | { action: 'stop' | 'resume' | 'revoke' | 'close'; runId: string }
-  | { action: 'ask'; runId: string; by: string; question: string; page: number }
+  | { action: 'stop' | 'resume' | 'resumeOnOpen' | 'revoke' | 'close'; runId: string }
+  | { action: 'ask'; sourceId?: string; runId: string; by: string; question: string; page: number }
   | ({ action: 'revise' | 'draft'; runId: string; draftId?: string } & Draft)
   | { action: 'adopt' | 'reread'; runId: string; version: number }
   | { action: 'discardDraft'; runId: string; version: number; draftId?: string }
@@ -200,8 +264,10 @@ export function deskError(error: unknown) {
   )
     return message
   const status = code ?? (error instanceof ServiceError ? String(error.status) : '')
-  const hint = status === '401' || status === '403' ? '请核对接入设置和授权。' : '请核对服务状态和本次用量。'
-  return '请求未完成' + (status ? '（HTTP ' + status + '）' : '') + '。' + hint
+  const hint = status === '401' || status === '403' ? tr('请核对接入设置和授权。') : tr('请核对服务状态和本次用量。')
+  return status
+    ? tr('请求未完成（HTTP {status}）。{hint}').replace('{status}', status).replace('{hint}', hint)
+    : tr('请求未完成。{hint}').replace('{hint}', hint)
 }
 const newest = (prior: DeskState | undefined, next: DeskState) =>
   prior && prior.revision > next.revision ? prior : next
@@ -234,10 +300,11 @@ export function useDeskActions(w: string, revision: number, notice: Notify) {
     } catch (e) {
       if (e instanceof ServiceError && e.status === 409) {
         await refresh(path, paths.sources(w), paths.setup)
-        notice(deskError(e) + ' · 请核对刷新后的内容再操作。', true)
+        notice(deskError(e) + ' ' + tr('· 请核对刷新后的内容再操作。'), true)
       } else {
         notice(
-          deskError(e) + (e instanceof ServiceError && e.status < 500 ? '' : ' 请刷新核对结果，未自动重发。'),
+          deskError(e) +
+            (e instanceof ServiceError && e.status < 500 ? '' : ' ' + tr('请刷新核对结果，未自动重发。')),
           true,
         )
       }
@@ -254,9 +321,10 @@ export function useDeskActions(w: string, revision: number, notice: Notify) {
       return next
     })
   }
-  function exportWord(runId: string, version: number) {
+  function exportWord(runId: string, version: number, sourcePack = false) {
     return once(async () => {
       const file = await api.post<{ content: string; filename: string }>(path + '/export', {
+        ...(sourcePack ? { sourcePack: true } : {}),
         runId,
         version,
         revision,
@@ -264,17 +332,22 @@ export function useDeskActions(w: string, revision: number, notice: Notify) {
       const bytes = Uint8Array.from(atob(file.content), (c) => c.charCodeAt(0))
       saveBlob(
         new Blob([bytes], {
-          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          type: sourcePack
+            ? 'application/zip'
+            : 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
         }),
         file.filename,
       )
+      return true
     })
   }
   return { busy, send, exportWord }
 }
 
 export function scope(first: number, last: number) {
-  return first === last ? '第 ' + first + ' 页' : '第 ' + first + '–' + last + ' 页'
+  return first === last
+    ? tr('第 {page} 页').replace('{page}', String(first))
+    : tr('第 {first}–{last} 页').replace('{first}', String(first)).replace('{last}', String(last))
 }
 export function allowed(plan: PageRange & { ranges?: PageRange[] }) {
   return plan.ranges?.length ? plan.ranges : [{ first: plan.first, last: plan.last }]
@@ -299,7 +372,7 @@ export function covers(ranges: PageRange[], note: PrivateNote) {
   )
 }
 export const pageList = (ranges: PageRange[]) =>
-  ranges.map(({ first, last }) => scope(first, last)).join('、')
+  ranges.map(({ first, last }) => scope(first, last)).join(tr('、'))
 export function excerpt(ranges: PageRange[]) {
   const selection: PageRange[] = []
   let count = 4

@@ -27,7 +27,7 @@ function fixture() {
   return { root, selected, env };
 }
 
-const args = [".", "--disable-gpu"];
+const args = [".", "--disable-gpu", "--lang=zh-CN"];
 const chromiumSandbox = true;
 
 test("cleanMachineBoot — private handshake, native grants, refresh, second launch and clean shutdown", async () => {
@@ -47,7 +47,7 @@ test("cleanMachineBoot — private handshake, native grants, refresh, second lau
       hasNode: "require" in window || "process" in window,
       url: location.href, storage: localStorage.length + sessionStorage.length
     }));
-    expect(exposed).toEqual({ methods: ["chooseDirectory", "getPairCode", "loadState", "openBrowser", "saveState"],
+    expect(exposed).toEqual({ methods: ["chooseDirectory", "getPairCode", "loadState", "maintenance", "openAuthorization", "openBrowser", "saveState", "skin", "updates"],
       hasNode: false, url: origin + "/", storage: 0 });
     const preferences = await instance.evaluate(({ BrowserWindow, app }) => {
       const contents = BrowserWindow.getAllWindows()[0].webContents;
@@ -60,6 +60,18 @@ test("cleanMachineBoot — private handshake, native grants, refresh, second lau
       dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
       shell.openExternal = async url => { (globalThis as any).opened = url; };
     }, selected);
+    const dataURL = "data:image/png;base64," + readFileSync("build/brand-icon.png").toString("base64");
+    expect(await page.evaluate(async image => {
+      const api = (window as any).misakaDesktop;
+      await api.skin(image);
+      await api.saveState("misaka:locale","ja");
+      await api.openAuthorization("https://github.com/login/device");
+      const status = await api.updates("status");
+      return [status.current, status.network, status.platform, status.signature, await api.skin() === image];
+    }, dataURL)).toEqual([JSON.parse(readFileSync("package.json","utf8")).version, false, process.platform, "development", true]);
+    expect(await instance.evaluate(() => (globalThis as any).opened)).toBe("https://github.com/login/device");
+    expect(await instance.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.some(it=>it.label==="ヘルプ"))).toBe(true);
+    await expect(page.evaluate(() => (window as any).misakaDesktop.openAuthorization("https://example.org/"))).rejects.toThrow();
     const result = await page.evaluate(async () => {
       const api = (window as any).misakaDesktop;
       const code = await api.getPairCode();

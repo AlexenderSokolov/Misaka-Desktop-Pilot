@@ -1,3 +1,4 @@
+import { tr } from './locale'
 import { useState, useEffect, useRef, type ReactNode } from 'react'
 import {
   ArrowLeft,
@@ -21,6 +22,7 @@ import {
   cache,
   err,
   paths,
+  modelLabel,
   stepProvider,
   stepIssue,
   url,
@@ -67,7 +69,7 @@ export function Dialog({
       <section>
         <div className="dialog-title">
           <h2>{title}</h2>
-          <button className="icon" aria-label="关闭" onClick={close}>
+          <button className="icon" aria-label={tr('关闭')} onClick={close}>
             <X />
           </button>
         </div>
@@ -83,17 +85,30 @@ export function Alert({ text }: { text: string }) {
     </p>
   ) : null
 }
-export function Settings({
-  setup: latest,
-  close,
-  notice,
-  onConnected,
-}: {
+type SettingsProps = {
   setup: Setup
   close: () => void
   notice: Notify
   onConnected: () => void
-}) {
+}
+
+export function Settings(props: SettingsProps) {
+  return (
+    <Dialog title={tr('模型设置')} close={props.close}>
+      <ModelPane {...props} />
+    </Dialog>
+  )
+}
+
+export function ModelPane({
+  setup: latest,
+  close,
+  notice,
+  onConnected,
+  secure = false,
+  registeredProvider,
+  onRefresh,
+}: SettingsProps & { secure?: boolean; registeredProvider?: string; onRefresh?: () => Promise<void> }) {
   const [setup, setSetup] = useState(latest)
   useEffect(() => setSetup(latest), [latest])
   const [choice, choose] = useState<{ id: string; model: string }>()
@@ -113,11 +128,14 @@ export function Settings({
   const provider = choice ? setup.providers.find((p) => p.id === choice.id) : initial
   const model = choice?.model ?? (setup.configured && active ? setup.model : (provider?.models[0] ?? ''))
   const isStep = provider?.id === stepProvider
-  const issue = isStep ? stepIssue(provider, model) : ''
+  const byPlan = provider?.id.startsWith('desktop-chatgpt-')
+  const [removing, remove] = useState<string>()
+  const issue = isStep ? stepIssue(provider, model, secure && !!key.trim()) : ''
   const ready =
     provider?.models.includes(model) && !issue && (isStep || provider.hasCredential || !!key.trim())
 
   function reset() {
+    remove(undefined)
     error('')
     check(false)
   }
@@ -127,31 +145,64 @@ export function Settings({
     visible(false)
     reset()
   }
+  useEffect(() => {
+    if (registeredProvider && latest.providers.some((p) => p.id === registeredProvider)) {
+      choose({
+        id: registeredProvider,
+        model: latest.providers.find((p) => p.id === registeredProvider)!.models[0],
+      })
+      setKey('')
+      reset()
+    }
+  }, [registeredProvider])
   function update(next: Setup) {
-    if (!Array.isArray(next?.providers)) throw new Error('无法核对模型设置，请重新检查。')
+    if (!Array.isArray(next?.providers)) throw new Error(tr('无法核对模型设置，请重新检查。'))
     cache.setQueryData([paths.setup], next)
     setSetup(next)
   }
-  async function submit(action: 'inspect' | 'verify' | 'save') {
+  async function submit(action: 'inspect' | 'verify' | 'save' | 'remove') {
     if (busy) return
     setBusy(true)
     reset()
     try {
       if (action === 'inspect') {
         update(await api.get<Setup>(paths.setup))
+        await onRefresh?.()
+        return
+      }
+      if (action === 'remove' && secure && provider?.credentialRevision && !key.trim()) {
+        const remaining = await api.post<Setup>('/setup/remove', {
+          provider: provider.id,
+          credentialRevision: provider.credentialRevision,
+        })
+        update(remaining)
+        await onRefresh?.()
+        notice(
+          remaining.providers.find((p) => p.id === provider.id)?.hasCredential
+            ? tr('本机保存的密钥已移除。外部配置仍在生效。')
+            : tr('已移除本机保存的密钥。'),
+        )
         return
       }
       if (!ready || !provider) return
-      const body = { provider: provider.id, model, ...(!isStep && key.trim() ? { apiKey: key.trim() } : {}) }
+      const body = {
+        provider: provider.id,
+        model,
+        expectedFingerprint: setup.modelCapabilities?.[provider.id + '/' + model]?.fingerprint,
+        ...(!byPlan && (secure || !isStep) && key.trim()
+          ? { apiKey: key.trim(), ...(secure ? { storage: 'system' } : {}) }
+          : {}),
+      }
       if (action === 'verify') {
         const result = await api.post<{ verified: boolean }>('/setup/model/verify', body)
-        if (result.verified !== true) throw new Error('未收到验证成功的回执，请核对接入设置。')
+        if (result.verified !== true) throw new Error(tr('未收到验证成功的回执，请核对接入设置。'))
         check(true)
         return
       }
       const result = await api.post<Setup>('/setup/apply', body)
       setKey('')
       update(result)
+      await onRefresh?.()
       if (
         !result.configured ||
         result.provider !== provider.id ||
@@ -162,8 +213,8 @@ export function Settings({
             result.model,
           ))
       )
-        throw new Error('所选模型未生效，请重新检查本机配置。')
-      notice('已将默认模型设为 ' + result.model)
+        throw new Error(tr('所选模型未生效，请重新检查本机配置。'))
+      notice(tr('已将默认模型设为 {model}').replace('{model}', result.model))
       onConnected()
       close()
     } catch (e) {
@@ -173,26 +224,32 @@ export function Settings({
     }
   }
   return (
-    <Dialog title="模型设置" close={close}>
+    <>
       <div className="service-current">
         <div className="row">
-          <span>当前默认</span>
-          <strong>{setup.configured ? setup.provider + '/' + setup.model : '未接入模型'}</strong>
+          <span>{tr('当前默认')}</span>
+          <strong>
+            {setup.configured ? modelLabel(setup, setup.provider + '/' + setup.model) : tr('未接入模型')}
+          </strong>
           <button className="text-btn" type="button" disabled={busy} onClick={() => void submit('inspect')}>
-            重新检查
+            {tr('重新检查')}
           </button>
         </div>
-        {!setup.configured && <p className="explain">可先在本机阅读、检索和批注。</p>}
+        {!setup.configured && <p className="explain">{tr('可先在本机阅读、检索和批注。')}</p>}
         {setup.configured && active?.baseUrl && active.id !== provider?.id && (
-          <p className="explain">当前网关　{active.baseUrl}</p>
+          <p className="explain">
+            {tr('当前网关')}　{active.baseUrl}
+          </p>
         )}
         {setup.configured && (setup.coordinatorModel || setup.sisters.length > 0) && (
           <details>
-            <summary>研究组的模型</summary>
-            <p>总管　{setup.coordinatorModel || '未报告'}</p>
+            <summary>{tr('研究组的模型')}</summary>
+            <p>
+              {tr('总管')}　{setup.coordinatorModel || tr('未报告')}
+            </p>
             {setup.sisters.map((sid) => (
               <p key={sid}>
-                {sid}　{setup.sisterModels?.[sid] || '未报告'}
+                {sid}　{setup.sisterModels?.[sid] || tr('未报告')}
               </p>
             ))}
           </details>
@@ -207,9 +264,9 @@ export function Settings({
         <fieldset disabled={busy}>
           <div className="service-select">
             <label>
-              模型服务
+              {tr('模型服务')}
               <select
-                aria-label="模型服务"
+                aria-label={tr('模型服务')}
                 value={provider?.id ?? ''}
                 onChange={(e) => selectProvider(e.target.value)}
               >
@@ -221,9 +278,9 @@ export function Settings({
               </select>
             </label>
             <label>
-              模型
+              {tr('模型')}
               <select
-                aria-label="模型"
+                aria-label={tr('模型')}
                 value={model}
                 onChange={(e) => {
                   if (provider) choose({ id: provider.id, model: e.target.value })
@@ -236,63 +293,104 @@ export function Settings({
               </select>
             </label>
           </div>
-          {!provider && <Alert text="未找到可用的服务，请重新检查本机配置。" />}
+          {!provider && <Alert text={tr('未找到可用的服务，请重新检查本机配置。')} />}
           {!isStep && step && !setup.configured && (
             <p className="hint">
-              Step-5 可从本机读取 STEP_5_API。{' '}
+              {tr('Step-5 可从本机读取 STEP_5_API。')}{' '}
               <button className="text-btn" type="button" onClick={() => selectProvider(stepProvider)}>
-                查看 Step-5 设置
+                {tr('查看 Step-5 设置')}
               </button>
             </p>
           )}
           {provider?.baseUrl && (
             <p className="explain">
-              接收网关　<bdi>{provider.baseUrl}</bdi>
+              {tr('接收网关')}　
+              <bdi>{setup.modelCapabilities?.[provider.id + '/' + model]?.endpoint || provider.baseUrl}</bdi>
             </p>
           )}
-          {isStep ? (
-            issue ? (
+          {isStep &&
+            (issue ? (
               <Alert text={issue} />
-            ) : (
+            ) : provider.credentialStorage === 'system' || key.trim() ? null : (
               <p className="positive">
-                <Check size={16} /> 已检测到 STEP_5_API，无需粘贴密钥。
+                <Check size={16} /> {tr('已检测到 STEP_5_API，无需粘贴密钥。')}
               </p>
-            )
-          ) : (
-            provider && (
-              <label>
-                API 密钥
-                <div className="secret">
-                  <input
-                    type={show ? 'text' : 'password'}
-                    placeholder={provider.hasCredential ? '留空以沿用本机凭据' : '粘贴你的 API 密钥'}
-                    autoComplete="off"
-                    spellCheck="false"
-                    value={key}
-                    onChange={(e) => {
-                      setKey(e.target.value)
-                      reset()
-                    }}
-                  />
+            ))}
+          {byPlan && (
+            <p className="hint">
+              {tr('ChatGPT 订阅或账户额度 · 验证会消耗用量。不能强制输出上限，不会自动改用 API 密钥。')}
+            </p>
+          )}
+          {!byPlan && (!isStep || secure) && provider && (
+            <label>
+              {tr('API 密钥')}
+              <div className="secret">
+                <input
+                  type={show ? 'text' : 'password'}
+                  placeholder={provider.hasCredential ? tr('留空以沿用本机凭据') : tr('粘贴你的 API 密钥')}
+                  autoComplete="off"
+                  spellCheck="false"
+                  value={key}
+                  onChange={(e) => {
+                    setKey(e.target.value)
+                    reset()
+                  }}
+                />
+                <button
+                  type="button"
+                  className="icon"
+                  onClick={() => visible(!show)}
+                  aria-label={show ? tr('隐藏密钥') : tr('显示密钥')}
+                >
+                  {show ? <EyeOff /> : <Eye />}
+                </button>
+              </div>
+            </label>
+          )}
+          {secure && provider && !byPlan && (
+            <div className="settings-key">
+              <p className="hint">
+                {provider.credentialStorage === 'system'
+                  ? tr('使用系统保护的本机凭据。')
+                  : provider.credentialStorage === 'external'
+                    ? tr('当前凭据来自外部配置。')
+                    : provider.credentialStorage === 'file'
+                      ? tr('当前沿用旧版配置。重新填写后由系统保护。')
+                      : tr('尚未保存本机密钥。')}{' '}
+                {tr('更换服务后需要单独验证。密钥不会随项目导出。')}
+              </p>
+              {provider.credentialRevision &&
+                !key.trim() &&
+                (removing === provider.credentialRevision ? (
+                  <div role="alert" className="settings-danger">
+                    <p>
+                      {tr('移除后所有使用此凭据的项目和成员将无法继续请求。已配置的环境变量仍可能生效。')}
+                    </p>
+                    <button type="button" className="secondary" onClick={() => remove(undefined)}>
+                      {tr('保留')}
+                    </button>
+                    <button type="button" className="text-btn" onClick={() => void submit('remove')}>
+                      {tr('确认移除')}
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
-                    className="icon"
-                    onClick={() => visible(!show)}
-                    aria-label={show ? '隐藏密钥' : '显示密钥'}
+                    className="text-btn"
+                    onClick={() => remove(provider.credentialRevision!)}
                   >
-                    {show ? <EyeOff /> : <Eye />}
+                    {tr('移除本机密钥')}
                   </button>
-                </div>
-              </label>
-            )
+                ))}
+            </div>
           )}
           <p className="hint">
-            保存会更改所有项目的默认模型，保留角色单独设置。重新检查和保存只在本机进行。
-            验证连接会向所选服务发送一条测试消息，可能收费，不含项目材料。
+            {tr('保存会更改所有项目的默认模型，保留角色单独设置。重新检查和保存只在本机进行。')}{' '}
+            {tr('验证连接会向所选服务发送一条测试消息，可能收费，不含项目材料。')}
           </p>
           {verified && (
             <p role="status" className="positive">
-              <Check size={16} /> 已验证连接 · {model}
+              <Check size={16} /> {tr('已验证连接 · {model}').replace('{model}', model)}
             </p>
           )}
           <Alert text={message} />
@@ -304,15 +402,15 @@ export function Settings({
               onClick={() => void submit('verify')}
             >
               <PlugZap />
-              验证连接
+              {tr('验证连接')}
             </button>
             <button className="primary" disabled={!ready}>
-              {busy ? '处理中…' : '保存设置'}
+              {busy ? tr('处理中…') : tr('保存设置')}
             </button>
           </div>
         </fieldset>
       </form>
-    </Dialog>
+    </>
   )
 }
 export function ProjectDialog({ close, created }: { close: () => void; created: (w: Workspace) => void }) {
@@ -336,7 +434,7 @@ export function ProjectDialog({ close, created }: { close: () => void; created: 
     }
   }
   return (
-    <Dialog title={preview ? '确认项目目录' : '新建项目'} close={close}>
+    <Dialog title={preview ? tr('确认项目目录') : tr('新建项目')} close={close}>
       <form
         onSubmit={async (e) => {
           e.preventDefault()
@@ -349,7 +447,7 @@ export function ProjectDialog({ close, created }: { close: () => void; created: 
               }),
             )
           } catch (e) {
-            setError(err(e) + (preview ? ' 请重新选择目录。' : ''))
+            setError(err(e) + (preview ? ' ' + tr('请重新选择目录。') : ''))
             setPreview(undefined)
           } finally {
             pending(false)
@@ -357,33 +455,38 @@ export function ProjectDialog({ close, created }: { close: () => void; created: 
         }}
       >
         <label>
-          项目名称
+          {tr('项目名称')}
           <input
             required
             value={name}
-            placeholder="例如：江南地方志研究"
+            placeholder={tr('例如：江南地方志研究')}
             onChange={(e) => setName(e.target.value)}
             maxLength={70}
           />
         </label>
         {preview ? (
           <div className="explain">
-            <p>{preview.path}</p>确认后将创建 {preview.writes.join('、') || '必要的项目索引'}
-            。导入和研究时会在此目录保存材料副本、索引及研究记录。
+            <p>{preview.path}</p>
+            {tr('确认后将创建 {items}。导入和研究时会在此目录保存材料副本、索引及研究记录。').replace(
+              '{items}',
+              preview.writes.join('、') || tr('必要的项目索引'),
+            )}
           </div>
         ) : (
-          <p className="hint">每个项目单独保存对话、材料和研究任务。默认使用 Misaka 的本机项目目录。</p>
+          <p className="hint">
+            {tr('每个项目单独保存对话、材料和研究任务。默认使用 Misaka 的本机项目目录。')}
+          </p>
         )}
         <Alert text={error} />
         <div className="foot">
           {window.misakaDesktop && !preview && (
             <button className="secondary" disabled={busy} type="button" onClick={choose}>
               <Folder />
-              选择已有文件夹
+              {tr('选择已有文件夹')}
             </button>
           )}
           <button className="primary" disabled={busy || !name.trim()}>
-            {preview ? '确认打开' : '创建项目'}
+            {preview ? tr('确认打开') : tr('创建项目')}
           </button>
         </div>
       </form>
@@ -410,35 +513,35 @@ export function Library({
   const [q, set] = useState('')
   const visible = docs.filter((d) => d.name.toLocaleLowerCase().includes(q.trim().toLocaleLowerCase()))
   return (
-    <Dialog title="项目材料" close={close} wide>
+    <Dialog title={tr('项目材料')} close={close} wide>
       <div className="row">
         <div className="search">
           <Search />
           <input
             type="search"
-            placeholder="按文件名查找"
-            aria-label="查找材料"
+            placeholder={tr('按文件名查找')}
+            aria-label={tr('查找材料')}
             value={q}
             onChange={(e) => set(e.target.value)}
           />
         </div>
         <button className="secondary" onClick={upload} disabled={loading}>
           <UploadCloud />
-          导入材料
+          {tr('导入材料')}
         </button>
       </div>
       {!docs.length ? (
         <button className="dropfield" onClick={upload} disabled={loading}>
           <UploadCloud />
-          <strong>{loading ? '正在导入…' : '选择本机文件'}</strong>
-          <small>支持 PDF、Markdown 和 TXT，每份不超过 32 MB</small>
+          <strong>{loading ? tr('正在导入…') : tr('选择本机文件')}</strong>
+          <small>{tr('支持 PDF、Markdown 和 TXT，每份不超过 32 MB')}</small>
         </button>
       ) : (
         <div className="doclist">
           {visible.map((d) => (
             <div className="doc" key={d.id}>
               <input
-                aria-label={'选择 ' + d.name}
+                aria-label={tr('选择 {name}').replace('{name}', d.name)}
                 type="checkbox"
                 checked={selected.includes(d.id)}
                 onChange={() => toggle(d)}
@@ -447,27 +550,29 @@ export function Library({
               <button className="doc-title" onClick={() => open(d.id, 1)}>
                 <span>{d.name}</span>
                 <small>
-                  {d.pages} 页 · {Math.max(1, Math.round(d.size / 1024))} KB{' '}
-                  {d.needsOcr ? ' · 需要文字识别' : ''}
+                  {tr('{pages} 页 · {size} KB')
+                    .replace('{pages}', String(d.pages))
+                    .replace('{size}', String(Math.max(1, Math.round(d.size / 1024))))}{' '}
+                  {d.needsOcr ? tr('· 需要文字识别') : ''}
                 </small>
               </button>
               <button
                 className="icon"
-                title="查看原文"
-                aria-label={'预览 ' + d.name}
+                title={tr('查看原文')}
+                aria-label={tr('预览 {name}').replace('{name}', d.name)}
                 onClick={() => open(d.id, 1)}
               >
                 <BookOpen />
               </button>
             </div>
           ))}
-          {!visible.length && <p className="hint">没有找到匹配的文件</p>}
+          {!visible.length && <p className="hint">{tr('没有找到匹配的文件')}</p>}
         </div>
       )}
       <div className="foot">
-        <span className="hint">已选 {selected.length} / 12 份</span>
+        <span className="hint">{tr('已选 {count} / 12 份').replace('{count}', String(selected.length))}</span>
         <button onClick={close} className="primary">
-          完成
+          {tr('完成')}
         </button>
       </div>
     </Dialog>
@@ -539,11 +644,11 @@ export function Reader({
   const pages = example
     ? Math.max(example.page, ...Object.keys(example.extra || {}).map(Number))
     : info.data?.pages || doc?.pages || page
-  const title = example?.name || doc?.name || info.data?.name || '材料原文'
+  const title = example?.name || doc?.name || info.data?.name || tr('材料原文')
   const body = example
     ? page === example.page
       ? example.text
-      : (example.extra as Record<number, string> | undefined)?.[page] || '示例仅收录引用页。'
+      : (example.extra as Record<number, string> | undefined)?.[page] || tr('示例仅收录引用页。')
     : info.data?.text
   const atQuote = anchor && page === start && body !== undefined
   const chars = atQuote ? Array.from(body) : []
@@ -560,15 +665,15 @@ export function Reader({
     if (matches) mark.current?.scrollIntoView?.({ block: 'center' })
   }, [matches, anchor, text, fail])
   return (
-    <aside className="reader" aria-label="原文预览">
+    <aside className="reader" aria-label={tr('原文预览')}>
       <div className="reader-head">
-        <button ref={back} className="icon" title="返回" aria-label="关闭原文" onClick={close}>
+        <button ref={back} className="icon" title={tr('返回')} aria-label={tr('关闭原文')} onClick={close}>
           <ArrowLeft />
         </button>
         <strong>{title}</strong>
         {pdf && (
           <button className="secondary" onClick={() => setText(!text)}>
-            {text ? '原始页面' : '纯文本'}
+            {text ? tr('原始页面') : tr('纯文本')}
           </button>
         )}
       </div>
@@ -577,15 +682,19 @@ export function Reader({
           <Alert text={err(info.error)} />
         ) : pdf && !text && !fail ? (
           image ? (
-            <img className="sheet" src={image} alt={title + ' 第 ' + page + ' 页'} />
+            <img
+              className="sheet"
+              src={image}
+              alt={tr('{title} 第 {page} 页').replace('{title}', title).replace('{page}', String(page))}
+            />
           ) : (
             <LoaderCircle className="spin" />
           )
         ) : (
           <div className="paper">
-            <small>{example ? '示例材料 · 虚构文本' : title}</small>
+            <small>{example ? tr('示例材料 · 虚构文本') : title}</small>
             <h3>{title.replace(/\.[^.]+$/, '')}</h3>
-            {atQuote && !matches && <Alert text="这页的文字与引文位置不一致，请核对原文和材料版本。" />}
+            {atQuote && !matches && <Alert text={tr('这页的文字与引文位置不一致，请核对原文和材料版本。')} />}
             <p>
               {matches ? (
                 <>
@@ -594,7 +703,7 @@ export function Reader({
                   {chars.slice(anchor.end).join('')}
                 </>
               ) : (
-                body || (info.isFetching ? '正在加载…' : '暂无可提取的文字')
+                body || (info.isFetching ? tr('正在加载…') : tr('暂无可提取的文字'))
               )}
             </p>
             <div>{page}</div>
@@ -602,11 +711,12 @@ export function Reader({
         )}
       </div>
       <div className="page-nav">
-        <button aria-label="上一页" disabled={page <= 1} className="icon" onClick={() => go(page - 1)}>
+        <button aria-label={tr('上一页')} disabled={page <= 1} className="icon" onClick={() => go(page - 1)}>
           <ChevronLeft />
         </button>
         <label>
-          {pdf ? 'PDF ' : ''}第{' '}
+          {pdf ? 'PDF ' : ''}
+          {tr('第')}{' '}
           <input
             type="number"
             key={page}
@@ -622,12 +732,21 @@ export function Reader({
               else e.target.value = String(page)
             }}
           />{' '}
-          / {pages} 页
+          / {pages} {tr('页')}
         </label>
-        <button aria-label="下一页" disabled={page >= pages} className="icon" onClick={() => go(page + 1)}>
+        <button
+          aria-label={tr('下一页')}
+          disabled={page >= pages}
+          className="icon"
+          onClick={() => go(page + 1)}
+        >
           <ChevronRight />
         </button>
-        {info.data?.printedPage && <small>印刷页码 {info.data.printedPage}</small>}
+        {info.data?.printedPage && (
+          <small>
+            {tr('印刷页码')} {info.data.printedPage}
+          </small>
+        )}
       </div>
     </aside>
   )
@@ -654,7 +773,7 @@ export function AskCard({ item, done, notice }: { item: Interaction; done: () =>
   }
   return (
     <div className="ask">
-      <h3>{item.kind === 'projectTrust' ? '项目授权' : '有问题等你回答'}</h3>
+      <h3>{item.kind === 'projectTrust' ? tr('项目授权') : tr('有问题等你回答')}</h3>
       {item.questions.map((q) => (
         <div key={q.question}>
           <label>{q.question}</label>
@@ -678,21 +797,21 @@ export function AskCard({ item, done, notice }: { item: Interaction; done: () =>
           ))}
           <input
             value={answers[q.question] || ''}
-            placeholder="填写回答"
+            placeholder={tr('填写回答')}
             onChange={(e) => set({ ...answers, [q.question]: e.target.value })}
           />
         </div>
       ))}
       <div className="foot">
         <button className="secondary" disabled={sending} onClick={() => void submit(true)}>
-          拒绝
+          {tr('拒绝')}
         </button>
         <button
           className="primary"
           disabled={sending || item.questions.some((q) => !answers[q.question]?.trim())}
           onClick={() => void submit(false)}
         >
-          提交回答
+          {tr('提交回答')}
         </button>
       </div>
     </div>

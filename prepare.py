@@ -89,6 +89,10 @@ def materialize(name, upstream):
             git(target, "read-tree", BASE_TREE)
     # Import only the selected subtree from the committed integration revision.
     rows = git(SOURCE, "ls-tree", "-rz", "HEAD:" + name).rstrip(b"\0").split(b"\0")
+    import json
+    locked = json.loads(git(SOURCE, "show", "HEAD:source-lock.json"))
+    if locked[name] != value(SOURCE, "rev-parse", "HEAD:" + name):
+        raise SystemExit("Source tree changed: " + name)
     entries = []
     for row in rows:
         header, path = row.split(b"\t", 1)

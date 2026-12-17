@@ -17,10 +17,42 @@ const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const id = (s: unknown) => typeof s === "string" && /^[a-zA-Z0-9_-]{1,256}$/.test(s) && s.length !== 43;
 const secret = /(?:\bBearer\s+\S+|\bsk-[\w-]{12,}|\b(?:STEP_5_API|api[_-]?key|authorization|managerToken)\s*["']?\s*[:=]|(?:^|[^\w-])[\w-]{43}(?![\w-]))/i;
 
+// Only restore the user's selection. The Agent resolves the current method,
+// digest and project permissions again before any request is sent.
+function boundOptions(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+  const choice = raw as Record<string,unknown>;
+  const label = (v: unknown, max: number) =>
+    typeof v === "string" && !!v.trim() && v.length <= max && !/[\x00-\x1f]/.test(v);
+  if (!Object.keys(choice).every(k => ["deep","members","methods"].includes(k))
+    || typeof choice.deep !== "boolean"
+    || !Array.isArray(choice.members) || choice.members.length > 3 || !choice.members.every(v => label(v,128))
+    || !Array.isArray(choice.methods) || choice.methods.length > 4) return false;
+  return choice.methods.every(method => method && typeof method === "object" && !Array.isArray(method)
+    && Object.keys(method).every(k => ["id","role","digest","title","version"].includes(k))
+    && typeof method.id === "string" && /^[a-zA-Z0-9][\w.-]{0,127}$/.test(method.id)
+    && typeof method.digest === "string" && /^[0-9a-f]{64}$/i.test(method.digest)
+    && label(method.title,256) && label(method.version,64) && label(method.role,128));
+}
+
 function valid(key: string, value: string): boolean {
   if (typeof key !== "string" || key.length > 540 || typeof value !== "string"
     || value.length > 32000 || secret.test(value)) return false;
   if (key === "misaka:theme") return !value || /^(?:(?:codex|forest|claude)-)?(?:light|dark)$/.test(value);
+  if (key === "misaka:locale") return !value || ["zh-CN", "ja", "en", "system"].includes(value);
+  if (key === "misaka:actionPins" && value) {
+    const ids = JSON.parse(value);
+    return Array.isArray(ids) && ids.length <= 64 && ids.every(v => typeof v === "string" && /^[\w.:-]{1,80}$/.test(v));
+  }
+  if (key === "misaka:skin" && value) {
+    if (Buffer.byteLength(value) > 2048) return false;
+    const meta = JSON.parse(value);
+    return meta && typeof meta === "object" && !Array.isArray(meta)
+      && Object.entries(meta).every(([k,v]) => /^\w{1,48}$/.test(k) && !["__proto__", "constructor", "prototype"].includes(k)
+        && (v == null || typeof v === "boolean" || (typeof v === "number" && Number.isFinite(v))
+          || (typeof v === "string" && v.length <= 160 && !/[:\/\\\0]/.test(v))));
+  }
+  if (!value && (key === "misaka:actionPins" || key === "misaka:skin")) return true;
   if (key === "misaka:density") return !value || ["compact", "standard", "comfortable"].includes(value);
   if (key === "misaka:sidebar") return !value || value === "open" || value === "closed";
   if (key === "misaka:workspace") return !value || id(value);
@@ -47,7 +79,8 @@ function valid(key: string, value: string): boolean {
   if (parts[0] !== "choice" && !(parts[0] === "queuechoice" && parts[2] === "session")) return false;
   if (!value) return true;
   const data = JSON.parse(value);
-  return data && Object.keys(data).every(k => k === "mode" || k === "sourceIds")
+  return data && Object.keys(data).every(k => k === "mode" || k === "sourceIds" || k === "options")
+    && (data.options === undefined || boundOptions(data.options))
     && (data.mode === undefined || ["extract", "input", "research"].includes(data.mode))
     && Array.isArray(data.sourceIds) && data.sourceIds.length <= 12 && data.sourceIds.every(id);
 }
@@ -73,7 +106,10 @@ export class DesktopState {
       const bytes = readFileSync(this.file);
       const raw = JSON.parse(codec ? codec.decryptString(bytes) : bytes.toString("utf8"));
       const entries = Object.entries<string>(raw);
-      if (entries.length <= 512 && entries.every(([k, v]) => valid(k, v))) this.rows = Object.fromEntries(entries);
+      // An unsupported preference must not discard unrelated drafts on upgrade.
+      if (entries.length <= 512) this.rows = Object.fromEntries(entries.filter(([k, v]) => {
+        try { return valid(k, v); } catch { return false; }
+      }));
     } catch { /* A missing, incompatible or corrupt cache must not block startup. */ }
   }
 

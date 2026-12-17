@@ -5,6 +5,7 @@ export default defineConfig({
   retries: 0,
   workers: 1,
   use: {
+    locale: 'zh-CN',
     viewport: { width: 1440, height: 900 },
     launchOptions: { executablePath: process.env.CHROMIUM_BIN || undefined },
     trace: 'retain-on-failure',

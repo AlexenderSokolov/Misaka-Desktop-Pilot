@@ -7,9 +7,12 @@ from __future__ import annotations
 
 import hashlib
 import heapq
+import json
 import re
 from collections import defaultdict
 from difflib import SequenceMatcher
+
+from misaka.core.research import desk_scope, fact_checks
 
 CITE = re.compile(r"\[(\d{1,7}):(\d{1,7})\]")
 _BREAK = re.compile(r"\r?\n(?:[ \t]*\r?\n)+")
@@ -54,20 +57,21 @@ def paragraphs(body, base):
     return parts
 
 
-def _claims(part):
+def _claims(run, part):
     """Keep uncited assertions distinct from their cited neighbours."""
     text, claims = part["text"], []
     start = 0
     for end in [m.end() for m in _CLAIM_END.finditer(text)] + [len(text)]:
         sentence = text[start:end]
-        pages = sorted({int(n) for a, n in CITE.findall(sentence) if int(a) == 1})
+        pages = sorted({desk_scope.key(run, int(a), int(n)) for a, n in CITE.findall(sentence)},
+                       key=desk_scope.address)
         if manuscript(re.sub(r"\[\^[^\]\s]+]", "", sentence)):
             claims.append({"id": f"{part['id']}-c{len(claims) + 1}", "text": sentence, "pages": pages,
                            "start": part["start"] + start, "end": part["start"] + end})
         elif pages and claims and not re.search(r"\w", CITE.sub("", sentence)):
             # Standalone trailing locators on the next line refer to the last sentence.
             last = claims[-1]
-            last["pages"] = sorted(set(last["pages"]) | set(pages))
+            last["pages"] = sorted(set(last["pages"]) | set(pages), key=desk_scope.address)
             last["text"] = text[last["start"] - part["start"]:end]
             last["end"] = part["start"] + end
         start = end
@@ -115,22 +119,24 @@ def _claim_ids(claims, quote):
     return [cid for score, cid in scores if score == best and best]
 
 
-def _anchor(run, label, number, page, layer, pid, row, claims):
+def _anchor(run, label, k, page, layer, pid, row, claims):
+    index, number = desk_scope.address(k)
+    grant = desk_scope.materials(run)[index - 1]
     start, quote = row["start"], row["quote"]
     end = start + len(quote)
-    return {**row, "label": label, "index": 1, "page": number, "sourceId": run["sourceId"],
-            "printedPage": run.get("printedPages", {}).get(str(number)), "claimIds": _claim_ids(claims, quote),
-            "version": run["sourceVersion"], "layer": layer, "paragraphId": pid, "end": end,
+    return {**row, "label": grant.get("name", label), "index": index, **desk_scope.location(run, k),
+            "printedPage": grant.get("printedPages", {}).get(str(number)), "claimIds": _claim_ids(claims, quote),
+            "version": grant["sourceVersion"], "layer": layer, "paragraphId": pid, "end": end,
             "before": page[max(0, start - 96):start], "after": page[end:end + 96]}
 
 
-def _checked_rows(checks, pages, parts, base):
+def _checked_rows(run, checks, pages, parts, base):
     known = {p["id"] for p in base.get("paragraphs", [])}
-    allowed = {(p["id"], int(n)) for p in parts for a, n in CITE.findall(p["text"]) if int(a) == 1}
+    allowed = {(p["id"], desk_scope.key(run, int(a), int(n))) for p in parts for a, n in CITE.findall(p["text"])}
     rows = defaultdict(list)
     seen = set()
     for row in checks:
-        pid, number, quote = row["paragraphId"], row["page"], row["quote"]
+        pid, number, quote = row["paragraphId"], desk_scope.selected(run, row), row["quote"]
         if pid not in known or (pid, number) not in allowed or number not in pages:
             raise ValueError("引文页或段落已改变。请先核对正文中的引用，再提交原句。")
         if not quote.strip() or not row["reason"].strip():
@@ -197,16 +203,16 @@ def _practice_edit(base, part):
 
 def evidence(run, pages, label, body, *, base, checks, review, proposal, example=False):
     parts = paragraphs(body, base)
-    checked = _checked_rows(checks, pages, parts, base)
+    checked = _checked_rows(run, checks, pages, parts, base)
     previous = {p["id"]: p for p in base.get("paragraphs", [])}
     original = defaultdict(list)
     for ref in base.get("sources", []):
         if ref.get("paragraphId"):
-            original[ref["paragraphId"], ref["page"]].append(ref)
+            original[ref["paragraphId"], desk_scope.selected(run, ref)].append(ref)
     refs, pending, layers = [], [], {}
     for index, part in enumerate(parts, 1):
         text, pid = part["text"], part["id"]
-        part["claims"] = _claims(part)
+        part["claims"] = _claims(run, part)
         prior = previous.get(pid, {}).get("text", "")
         if run["practice"] and (example or (text == prior and previous.get(pid, {}).get("lesson"))):
             part["lesson"] = True
@@ -215,23 +221,25 @@ def evidence(run, pages, label, body, *, base, checks, review, proposal, example
         for number, claim in enumerate(part["claims"], 1):
             if not claim["pages"] and not part.get("lesson"):
                 part["pending"].append(f"第 {number} 句未关联原文，请补充引用。{claim['text'].strip()[:80]}")
-        for source, n in cited:
+        for source, number in cited:
+            n = desk_scope.key(run, source, number)
             page = pages.get(n, "")
-            if source != 1 or not page.strip():
-                part["pending"].append(f"引文 [{source}:{n}] 未获准或不可定位。")
+            if not page.strip():
+                part["pending"].append(f"引文 [{source}:{number}] 未获准或不可定位。")
                 continue
+            grant = desk_scope.materials(run)[source - 1]
             if n not in layers:
                 layers[n] = layer_digest(page)
             claims = [c for c in part["claims"] if n in c["pages"]]
             supplied = checked[pid, n]
             saved = [ref for ref in original[pid, n] if ref["layer"] == layers[n]
-                     and ref["version"] == run["sourceVersion"]]
+                     and ref["version"] == grant["sourceVersion"]]
             retained = list(_retained(saved, supplied, claims, text != prior))
             local.extend(retained)
             if not saved or text != prior:
                 candidates = list(_candidates(page, "".join(c["text"] for c in claims)))
                 if not candidates and not supplied and not retained:
-                    part["pending"].append(f"第 {n} 页缺少可定位的原句。")
+                    part["pending"].append(f"材料 {source} 第 {number} 页缺少可定位的原句。")
                 if not proposal and run["practice"] and (example or base and _practice_edit(base, part)):
                     for row in candidates:
                         row.update(relation="support", verified=True, checkedBy="演示", reason="内置练习的核对项。")
@@ -269,12 +277,54 @@ def evidence(run, pages, label, body, *, base, checks, review, proposal, example
 def links(run, refs):
     """Use the frozen handoff version, never the current contents of the note."""
     return [{"noteId": item["noteId"], "noteVersion": item["noteVersion"],
-             "part": item["part"], "page": item["page"],
-             "paragraphIds": list(dict.fromkeys(r["paragraphId"] for r in refs if r["page"] == item["page"]))}
+             "part": item["part"], **desk_scope.location(run, desk_scope.selected(run, item)),
+             "paragraphIds": list(dict.fromkeys(r["paragraphId"] for r in refs
+                                                if desk_scope.selected(run, r) == desk_scope.selected(run, item)))}
             for item in run["chosen"] if item.get("noteId")]
 
 
-def review_issues(items, checks, review):
+def delivery_digest(run, version):
+    """Tie the copy shown to the author to its source list and decisions."""
+    fields = ("number", "baseVersion", "body", "sources", "issues", "review", "pending", "paragraphs")
+    record = {field: version.get(field) for field in fields}
+    record.update(run=run.get("id"), question=run.get("question"))
+    return layer_digest(json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
+
+
+def valid_decision(run, pages, row):
+    reason = row["reason"]
+    disposition = {"修订": "accept", "暂不采纳": "reject"}.get(row["decision"])
+    if not fact_checks.substantive_reason(reason) or fact_checks.disputed_resolution(disposition, reason):
+        return False
+    return all(pages.get(desk_scope.key(run, int(a), int(n)), "").strip() for a, n in CITE.findall(reason))
+
+
+def revisit(items, base, body):
+    """Only carry an earlier decision when every paragraph it cited still matches."""
+    def by_page(texts):
+        index = defaultdict(list)
+        for text in texts:
+            for key in set(CITE.findall(text)):
+                index[key].append(text)
+        return index
+
+    previous = by_page(p["text"] for p in base.get("paragraphs", []))
+    updated = by_page(_BREAK.split(body))
+    rows = []
+    for item in items:
+        anchors = set(CITE.findall(item["reason"]))
+        if item["decision"] == "待核" or (
+            anchors and all(previous[key] and previous[key] == updated[key] for key in anchors)
+        ):
+            rows.append(item)
+            continue
+        copy = {**item, "decision": "待核", "reason": f"正文已改动，请复核第 {base['number']} 版的处置。"}
+        copy.pop("checkedBy", None)
+        rows.append(copy)
+    return rows
+
+
+def review_issues(items, checks, review, *, run, pages, reviewer="作者"):
     """Apply decisions to this version only. A general remark cannot resolve a list."""
     rows = [dict(item) for item in items]
     remaining = [i for i, item in enumerate(items, 1) if item["decision"] == "待核"]
@@ -283,8 +333,8 @@ def review_issues(items, checks, review):
     seen = set()
     for change in checks:
         i = change["index"]
-        if i in seen or not 1 <= i <= len(rows) or not change["reason"].strip():
-            raise ValueError("请逐项核对问题编号与处置理由。")
+        if i in seen or not 1 <= i <= len(rows) or not valid_decision(run, pages, change):
+            raise ValueError("请逐项核对问题编号、具体处置理由和获准的出处。")
         seen.add(i)
-        rows[i - 1].update(decision=change["decision"], reason=change["reason"].strip(), checkedBy="作者")
+        rows[i - 1].update(decision=change["decision"], reason=change["reason"].strip(), checkedBy=reviewer)
     return rows

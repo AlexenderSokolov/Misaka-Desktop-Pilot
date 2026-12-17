@@ -74,6 +74,9 @@ def _authorize(request: Request):
         return
     keys = headers.getlist("authorization")
     principal = state.auth.authenticate(keys[0] if len(keys) == 1 else "")
+    if principal.project_link and path != "/api/v1/project-link/command":
+        raise HTTPException(403, "此配对只允许访问已选研究。")
+    request.state.project_link = principal.project_link
     if principal.is_manager and path not in MANAGER_PATHS:
         raise HTTPException(403, "此操作需要应用会话。")
     request.state.client_id = principal.client_id
@@ -82,7 +85,12 @@ def _authorize(request: Request):
 
 
 async def _error(request, exc: HTTPException):
-    return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+    fields = getattr(exc, "fields", None)
+    body = {**(fields if isinstance(fields, dict) else {}), "error": exc.detail}
+    code = getattr(exc, "code", None)
+    if isinstance(code, str):
+        body["code"] = code
+    return JSONResponse(body, status_code=exc.status_code)
 
 
 class LocalAccess:
@@ -223,9 +231,31 @@ def _ui(directory: Path):
 
 def create_app(config: ServeConfig) -> Starlette:
     # Missing modules must prevent an incomplete bundle from announcing readiness.
-    from misaka.serve import desk, research, sessions, setup, workspaces
+    from misaka.serve import (
+        actions,
+        chatgpt_login,
+        desk,
+        desk_bindings,
+        feedback,
+        github_access,
+        lcm,
+        market,
+        model_presets,
+        native_reading,
+        notebook,
+        project_links,
+        project_search,
+        reading_layers,
+        research,
+        sessions,
+        setup,
+        skills,
+        team_actions,
+        web_service,
+        workspaces,
+    )
 
-    modules = (setup, workspaces, sessions, research, desk)
+    modules = (model_presets, team_actions, project_search, chatgpt_login, feedback, github_access, lcm, project_links, native_reading, actions, setup, skills, web_service, workspaces, sessions, research, desk, notebook, market, desk_bindings, reading_layers)
     routes = [
         Route("/api/pair", _pair, methods=["POST"]),
         Route("/api/hello", _hello),
@@ -268,13 +298,48 @@ def create_app(config: ServeConfig) -> Starlette:
     state.capabilities = [
         "events",
         "workspaces",
-        *(["reading"] if extensions.desktop_api("reading") is not None else []),
+        *(["reading","nativeReading"] if extensions.desktop_api("reading") is not None else []),
         "sessions",
         "setup",
         "research",
         "desk",
+        "drafts",
+        "market",
+        "skillOperations",
+        "preferences",
+        "deskMaterials",
+        "deskPlanEdit",
+        "deskSupplement",
+        "modelControls",
+        "modelCapabilities",
+        "generationSettings",
+        "contextUsage",
+        "lcm",
+        "githubSkills",
+        "toolBindings",
+        "toolOperations",
+        "serviceCatalog",
+        "webOperations",
+        "mcpAccounts",
+        "mcpRoleGrants",
+        "connections",
+        "researchExtensions",
+        "migration",
+        "readingLayers",
+        "deskDerive",
+        "researchGraph",
+        "actions",
+        "projectLinks",
+        "githubLogin",
+        "feedback",
+        "chatgptLogin",
+        "projectSearch",
+        "teamActions",
+        "modelPresets",
+        "sourcePack",
     ]
     state.server_instance_id = secrets.token_hex(16)
+    state.lcm_secret = secrets.token_bytes(32)
     state.auth = Pairing()
     state.events = EventBus(state.server_instance_id)
     state.emit = state.events.emit

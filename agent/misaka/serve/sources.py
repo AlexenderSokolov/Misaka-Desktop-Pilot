@@ -109,16 +109,24 @@ class Source(BaseModel):
     # The native index refuses image-only PDFs and very short texts. Keep those
     # originals and their exact text layers available for manual verification.
     unindexed: list[str] | None = None
+    # Corrections refer to one immutable PDF import and never change its original text index.
+    image_id: str | None = Field(default=None, pattern=r"^[a-f0-9]{32}$")
+    image_name: str | None = None
+    corrections: dict[int, str] = Field(default_factory=dict)
 
     def public(self) -> dict:
-        return self.model_dump(exclude={"digest", "labels", "page_hashes", "unindexed"})
+        return self.model_dump(exclude={"digest", "labels", "page_hashes", "unindexed",
+                                       "image_id", "image_name", "corrections"})
 
     @property
     def doc_id(self) -> str:
         return self.digest[:12]
 
     def path(self, workspace: Path) -> Path:
-        path = checked_child(workspace / "downloads" / self.id / self.name)
+        if self.image_id and (self.kind != "pdf" or not self.image_name or not safe_filename(self.image_name)):
+            raise HTTPException(409, _UNAVAILABLE)
+        path = checked_child(workspace / "downloads" / (self.image_id or self.id) /
+                             (self.image_name if self.image_id else self.name))
         if not path.is_file() or path.stat().st_size != self.size or corpus.sha256_file(path) != self.digest:
             raise HTTPException(409, _UNAVAILABLE)
         _check_index(workspace, self.doc_id)
@@ -127,6 +135,8 @@ class Source(BaseModel):
     def text(self, workspace: Path, number: int) -> str:
         if not 1 <= number <= self.pages:
             raise HTTPException(404, "材料中没有这一页。")
+        if number in self.corrections:
+            return self.corrections[number]
         if self.unindexed is not None:
             return self.unindexed[number - 1]
         page = workspace / ".pageindex" / self.doc_id / "pages" / f"p{number:04d}.txt"

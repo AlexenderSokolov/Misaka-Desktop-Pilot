@@ -12,7 +12,10 @@ from misaka.core.research import bundle, drafts, report, runs, verification
 from misaka.serve.wordcopy import render_docx
 
 study = archive.study
-pytestmark = pytest.mark.skipif(not archive.ONLINE or not archive.TRIALS, reason="Requires frozen V3 trial copies")
+pytestmark = pytest.mark.skipif(
+    not archive.ONLINE or not archive.TRIALS or not archive.MANIFEST,
+    reason="Requires frozen V3 trial copies and the private replay manifest",
+)
 
 
 @pytest.mark.parametrize("case", archive.CASES)
@@ -22,7 +25,7 @@ def test_publish_sealed_commands_without_supplementary_calculations(study, case,
         rid = archive._load(study / "summary.json")["id"]
         original = runs.artifacts(con, rid, kind="final")[-1]
         target = json.loads(original["metadata_json"])
-        assert target["candidate_sha256"] == archive.CASES[case]
+        assert target["candidate_sha256"] == archive._CASE_HASHES[case]
         # Restore only the last transition. No edits to the sealed commands, review, sources or cards.
         con.execute("UPDATE research_artifacts SET kind='prior_report' WHERE id=?", (original["id"],))
         con.execute("UPDATE research_runs SET final_artifact=NULL,status='active' WHERE id=?", (rid,))
@@ -34,7 +37,7 @@ def test_publish_sealed_commands_without_supplementary_calculations(study, case,
         info = json.loads(current["metadata_json"])
         manifest = Path(bundle.final_bundle(con, run))
         result = runs.artifact_text(current)
-        assert info["candidate_sha256"] == archive.CASES[case]
+        assert info["candidate_sha256"] == archive._CASE_HASHES[case]
         assert info["delivered_sha256"] == current["sha256"] == drafts.digest(result)
         assert info["review_submission_id"] == target["review_submission_id"]
         assert info["quality"] == "limited" and info["restricted"]
@@ -49,7 +52,7 @@ def test_publish_sealed_commands_without_supplementary_calculations(study, case,
         assert info["answer_status"] == "partial"
         pins = {f["file"]: f["sha256"] for f in archive._load(study / "sources.json")}
         for row in info["reproductions"]:
-            assert row["candidate_sha256"] == archive.CASES[case]
+            assert row["candidate_sha256"] == archive._CASE_HASHES[case]
             assert row["sources"].items() <= pins.items()
             for name, digest in row["sources"].items():
                 assert hashlib.sha256((study / "project" / name).read_bytes()).hexdigest() == digest

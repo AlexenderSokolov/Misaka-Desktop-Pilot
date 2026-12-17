@@ -125,6 +125,14 @@ def shifted_labels(before, after):
     )
 
 
+def substantive_reason(reason):
+    """A status acknowledgement does not explain a decision."""
+    return bool(reason.strip() and not re.fullmatch(
+        r"(?i)(done|ok|todo|已处理|已修改|已修订|同意|采纳|驳回|已答复|具体理由及页码)[。.！!]*",
+        reason.strip(),
+    ))
+
+
 def disputed_resolution(decision, reason):
     if decision == "accept":
         return bool(

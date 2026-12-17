@@ -29,9 +29,10 @@ def desktop_api():
     """Only the material and graph operations intended for the local service."""
     from types import SimpleNamespace
 
-    from . import engine, materials, store, views
+    from . import bounded, engine, materials, store, views
 
     return SimpleNamespace(
+        bounded=bounded,
         add=materials.add,
         open_reading=engine.open_reading,
         find=engine.find,

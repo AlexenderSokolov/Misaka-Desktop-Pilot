@@ -33,10 +33,10 @@ async def watch_parent(con, rid, pid, identity):
         if parent_gone or _plan_spent_cap(con, rid):
             with tasks.write_txn(con):
                 current = runs.get(con, rid)
-                if current and runs._local_driver_pid(current["driver_lock"]) == os.getpid():
-                    if parent_gone or _plan_spent_cap(con, rid):
-                        runs.request_stop(con, rid)
-                        return
+                if (current and runs._local_driver_pid(current["driver_lock"]) == os.getpid()
+                        and (parent_gone or _plan_spent_cap(con, rid))):
+                    runs.request_stop(con, rid)
+                    return
                 if not current or current["status"] == "done":
                     return
         await asyncio.sleep(1)
@@ -82,6 +82,7 @@ def main():
             return 1
         os.environ["MISAKA_DISABLE_PROFILE_REFRESH"] = "1"
         os.environ[SCOPE_ENV] = run["workspace"]
+        os.environ["MISAKA_DESKTOP_SERVICE"] = "1"
         os.environ[RUN_ENV] = run["id"]
         os.environ[MODELS_ENV] = row["models"]
         asyncio.run(supervise(con, run, spec))

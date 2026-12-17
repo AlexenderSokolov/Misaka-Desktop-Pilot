@@ -1,3 +1,4 @@
+import { tr, useLocale } from './locale'
 import React, { Fragment } from 'react'
 import Markdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -11,6 +12,7 @@ type Props = { text: string; sources?: string[]; onRead?: (id: string, page: num
 // Keep citation elements mounted during background refresh, panel and draft updates.
 const ReferenceContext = React.createContext<Pick<Props, 'sources' | 'onRead'>>({})
 function References({ children: nodes }: { children: React.ReactNode }) {
+  useLocale()
   const { sources = [], onRead } = React.useContext(ReferenceContext)
 
   return React.Children.map(nodes, (child) =>
@@ -20,11 +22,26 @@ function References({ children: nodes }: { children: React.ReactNode }) {
           typeof p === 'string' ? (
             <Fragment key={i}>{p}</Fragment>
           ) : (
-            <button key={i} className="reference" title="查看原文" onClick={() => onRead?.(p.source, p.page)}>
-              材料 {sources.indexOf(p.source) + 1} · 第 {p.page} 页
+            <button
+              key={i}
+              className="reference"
+              title={tr('查看原文')}
+              onClick={() => onRead?.(p.source, p.page)}
+            >
+              {tr('材料 {number} · 第 {page} 页')
+                .replace('{number}', String(sources.indexOf(p.source) + 1))
+                .replace('{page}', String(p.page))}
             </button>
           ),
         ),
+  )
+}
+function TableFlow({ children }: { children?: React.ReactNode }) {
+  useLocale()
+  return (
+    <div className="tableflow" tabIndex={0} aria-label={tr('可横向滚动的表格')}>
+      <table>{children}</table>
+    </div>
   )
 }
 const components: Components = {
@@ -57,11 +74,7 @@ const components: Components = {
       <References>{children}</References>
     </td>
   ),
-  table: ({ children }) => (
-    <div className="tableflow" tabIndex={0} aria-label="可横向滚动的表格">
-      <table>{children}</table>
-    </div>
-  ),
+  table: TableFlow,
   pre: ({ children }) => {
     const block = React.isValidElement<{ className?: string; children?: string }>(children)
       ? children.props

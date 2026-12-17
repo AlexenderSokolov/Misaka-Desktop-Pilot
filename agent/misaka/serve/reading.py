@@ -41,7 +41,7 @@ def page_numbers(value: str, total: int) -> list[int]:
 def _terms(question: str) -> list[str]:
     # Character pairs find Chinese words without a language-specific tokenizer.
     terms = {}
-    for token in re.findall(r"[\u3400-\u9fff]+|[a-z0-9]{2,}", question.casefold()):
+    for token in re.findall(r"[\u3041-\u309f\u30a0-\u30ff\uff66-\uff9f\u3400-\u9fff]+|[a-z0-9]{2,}", question.casefold()):
         if token.isascii() or len(token) == 1:
             terms[token] = None
         else:
@@ -76,7 +76,16 @@ def _passages(source: Source, workspace: Path, terms: list[str], requested: list
 
 
 def context_for(root: Path, workspace_id: str, source_ids: list[str], question: str) -> str:
-    """Use the caller's source order for [source:page]. No paths or model calls."""
+    """Outbound excerpts for model conversations and legacy research."""
+    return _context(root, workspace_id, source_ids, question, outbound=True)
+
+
+def local_context_for(root: Path, workspace_id: str, source_ids: list[str], question: str) -> str:
+    """Only a local extract may consume this projection without checking outbound grants."""
+    return _context(root, workspace_id, source_ids, question, outbound=False)
+
+
+def _context(root: Path, workspace_id: str, source_ids: list[str], question: str, *, outbound: bool) -> str:
     from . import desk_store
     from .workspaces import selected
 
@@ -85,9 +94,8 @@ def context_for(root: Path, workspace_id: str, source_ids: list[str], question: 
     workspace, sources = selected(root, workspace_id, source_ids)
     if not sources:
         return ""
-    # Model conversations and legacy research share this projection. Local
-    # pages, quotations and offline search remain readable without a grant.
-    desk_store.require_shareable(desk_store.read(root, workspace_id), source_ids)
+    if outbound:
+        desk_store.require_shareable(desk_store.read(root, workspace_id), source_ids)
     terms = _terms(question)
     requested = [label for prefix, label, suffix in _PAGES.findall(question) if prefix or suffix]
     quota = MAX_CONTEXT // len(sources) - 2
@@ -169,6 +177,8 @@ def _snapshot(wid: str, rid: str, sources: list[Source], run) -> ReadingSnapshot
 
 def _paths(workspace: Path, sources: list[Source]):
     checked_child(workspace / "reading")
+    if any(s.corrections for s in sources):
+        raise HTTPException(422, "请从共读工作台打开校订版。旧阅读流程只能读取原版。")
     if any(s.unindexed is not None for s in sources):
         raise HTTPException(422, "部分材料仅支持原文预览，请选择含完整可读文字的材料。")
     return [str(source.path(workspace)) for source in sources]

@@ -239,6 +239,8 @@ def _stop_reason(session):
 class Reader:
     """Runs a reading's operations on one model."""
 
+    instructions = None
+
     def __init__(self, model, runtime, progress=QUIET):
         self.model, self.runtime, self.progress = model, runtime, progress
 
@@ -369,7 +371,7 @@ class Reader:
         return prompts.action_prompt(
             action=action, question=question, intent=run.info.get("intent") or "", lens=lens, focus=focus,
             method_text=prompts.method(action), materials=prompts.catalogue(run),
-            excerpts=await self._excerpts(run, refs),
+            excerpts=await self._excerpts(run, refs), instructions=self.instructions,
             prior=self._prior(run, prior_ids, whole=mode in ("compare", "reread"))), refs
 
     def _record(self, change, run, node_id, action, mode, result, at):
@@ -448,7 +450,7 @@ class Reader:
         self.progress.changed(run.id, [target])
         return target, result
 
-    async def fork(self, run, node_id, lenses, *, action="reconstruct", questions=None):
+    async def fork(self, run, node_id, lenses, *, action="reconstruct", questions=None, focus=None):
         """Independent lines from ``node_id``, one per lens, read in parallel and written together.
         A line that fails is reported after the others are written."""
         if not lenses:
@@ -462,7 +464,7 @@ class Reader:
             for index, (target, lens) in enumerate(zip(targets, lenses)):
                 question = ((questions or [])[index:index + 1] or [""])[0].strip() or node.attrs["question"]
                 text, refs = await self._prompt(run, action, "independent", node, question=question, lens=lens,
-                                                focus=None, using=(), refs=list(node.attrs["refs"]))
+                                                focus=focus, using=(), refs=list(node.attrs["refs"]))
                 plans.append((target, lens, question, text, refs))
             studies = [asyncio.ensure_future(self._study(run, target, "study", text, None, refs))
                        for target, _lens, _question, text, refs in plans]
@@ -497,7 +499,7 @@ class Reader:
                                + (f". Written: {', '.join(written)}." if written else "."))
         return written, [outcome for _plan, outcome in done]
 
-    async def compare(self, run, node_ids, question):
+    async def compare(self, run, node_ids, question, *, focus=None):
         """A comparison of finished nodes: a node with one parent per compared node."""
         if len(node_ids) < 2:
             raise ReadingError("A comparison needs at least two nodes.")
@@ -506,7 +508,7 @@ class Reader:
         for node in nodes:
             refs += [ref for ref in node.attrs["refs"] if ref not in refs]
         return await self.act(run, nodes[0].id, "compare", question=question or run.info["question"],
-                              mode="compare", using=[node.id for node in nodes], refs=refs)
+                              mode="compare", using=[node.id for node in nodes], refs=refs, focus=focus)
 
     async def reread(self, run, node_id, using, focus=None):
         """Back to ``node_id``'s material with the understanding of ``using``; a successor node."""

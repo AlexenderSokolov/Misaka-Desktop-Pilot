@@ -3,9 +3,10 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, TypeAdapter
 
 from misaka.serve.contracts import Identifier
+from misaka.serve.generation import Settings
 
 
 class Command(BaseModel):
@@ -48,7 +49,14 @@ class PageSpan(BaseModel):
     last: int = Field(ge=1)
 
 
+class MaterialGrant(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    sourceId: Identifier
+    ranges: list[PageSpan] = Field(min_length=1, max_length=32)
+
+
 class Inquiry(Command):
+    sourceId: Identifier | None = None
     action: Literal["ask"]
     runId: Identifier
     by: Identifier
@@ -57,7 +65,16 @@ class Inquiry(Command):
 
 
 class Plan(Command):
+    derivedFrom: Identifier | None = None
+    outputLanguage: Literal["zh-CN", "en", "ja"] | None = None
+    generationSettings: Settings | None = None
+    rolesGeneration: dict[Identifier, Settings] = Field(default_factory=dict, max_length=4)
+    _resolved: dict = PrivateAttr(default_factory=dict)
+    allowSupplement: bool = True
     planVersion: Literal[1] | None = None
+    materials: list[MaterialGrant] | None = Field(default=None, min_length=1, max_length=12)
+    replacesRunId: Identifier | None = None
+    method: dict | None = None
     ranges: list[PageSpan] | None = Field(default=None, min_length=1, max_length=32)
     action: Literal["plan"]
     sourceId: Identifier
@@ -77,14 +94,38 @@ class Plan(Command):
     chosen: list[Choice] = Field(default_factory=list, max_length=12)
 
 
+class ProposeExtension(Command):
+    action: Literal["proposeExtension"]
+    runId: Identifier
+    planVersion: int = Field(ge=1)
+    sourceId: Identifier
+    by: Identifier
+    page: int = Field(ge=1)
+    question: str = Field(min_length=1, max_length=1000)
+
+
+class DecideExtension(Command):
+    action: Literal["decideExtension"]
+    runId: Identifier
+    planVersion: int = Field(ge=1)
+    proposalId: Identifier
+    accept: bool
+
+
+class Decline(Command):
+    action: Literal["declineSupplement"]
+    runId: Identifier
+
+
 class Control(Command):
     planVersion: int | None = Field(default=None, gt=0)
-    action: Literal["approve", "resume", "stop", "revoke", "close"]
+    action: Literal["approve", "resume", "resumeOnOpen", "stop", "revoke", "close"]
     runId: Identifier
 
 
 class EvidenceCheck(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
+    sourceId: Identifier | None = None
     paragraphId: Identifier
     page: int = Field(ge=1)
     quote: str = Field(min_length=1, max_length=8000)
@@ -115,10 +156,11 @@ class Revision(Command):
 
 
 class Export(BaseModel):
+    sourcePack: bool = False
     model_config = ConfigDict(strict=True, extra="forbid")
     revision: int = Field(ge=0)
     runId: Identifier
     version: int = Field(gt=0)
 
 
-parse = TypeAdapter(Annotated[Sample | Privacy | Note | Plan | Control | Inquiry | Revision, Field(discriminator="action")])
+parse = TypeAdapter(Annotated[Sample | Privacy | Note | Plan | Decline | ProposeExtension | DecideExtension | Control | Inquiry | Revision, Field(discriminator="action")])

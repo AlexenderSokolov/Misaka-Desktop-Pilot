@@ -8,14 +8,14 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from misaka.core.research import drafts, fact_checks
 
-GUIDE = """Use the saved draft as your base. Prefer one call with base_sha256 and edits (a list of
+_EDIT_GUIDE = """Use the saved draft as your base. Prefer one call with base_sha256 and edits (a list of
 verbatim before/after replacements). Use read_base_line=N alone to inspect exact numbered lines
 of the current edit base. A repeated passage requires its one-based line field. An empty edits list confirms the base unchanged. For edits omit base_version and final.
-For a necessary rewrite, use versioned markdown instead. In the last call include resolutions,
+{mode} In the last call include resolutions,
 one for each requested review issue: issue (original 1-based integer), decision
 (accept/partial/reject/disagree/unresolved),
 reason (what you corrected and where, or why not). Do not invent or attribute additional issues.
@@ -28,6 +28,10 @@ only if the repairs leave their reasons accurate. Supply updated items by number
 calculations retain exact source quotations containing the operands and units.
 Edit only affected paragraphs. Preserve unchanged figures, table cells, headings and citation anchors.
 Unsupported assertions must be withdrawn. State what cannot be decided if evidence is missing."""
+
+GUIDE = _EDIT_GUIDE.format(mode="For a necessary rewrite, use versioned markdown instead.")
+INDEX_GUIDE = _EDIT_GUIDE.format(mode="The supplied index is NOT the draft. Inspect exact passages with "
+                                "read_base_line. Only edits are accepted. Use edits=[] for replies without changes.")
 
 
 class Edit(BaseModel):
@@ -58,6 +62,32 @@ class CandidateText(drafts.ReportText):
     retain_resolutions: bool = False
     read_base_line: int | None = Field(None, ge=1, strict=True)
     changes: list[Change] = Field(default_factory=list)
+
+
+class IndexedRepair(CandidateText):
+    """The editor sees only an index. Never mistake a fragment for the whole report."""
+
+    @field_validator("markdown")
+    @classmethod
+    def reject_fragment(cls, value):
+        if value is not None:
+            raise ValueError("Only edits against the saved base are allowed. Use edits=[] to submit replies alone.")
+        return value
+
+
+def line_index(body):
+    """A bounded route to any passage through read_base_line, without a second copy of the draft."""
+    lines = body.splitlines()
+    if not lines:
+        return "0 lines."
+    stride = max(1, (len(lines) + 15) // 16)
+    numbers = set(range(0, len(lines), stride))
+    headings = [i for i, text in enumerate(lines) if re.match(r"^#{1,6}\s", text)]
+    numbers.update(headings[:16])
+    numbers.add(len(lines) - 1)
+    return f"{len(lines)} lines. Selected starts only.\n" + "\n".join(
+        f"{i + 1}. {lines[i][:96]}" for i in sorted(numbers) if lines[i].strip()
+    )
 
 
 def inherit(previous, candidate):
@@ -204,8 +234,7 @@ def valid_replies(review, responses):
         reason = row["reason"].strip()
         if (n not in expected or counts[n] != 1 or _ATTRIBUTION.search(reason)
                 or "评审原问题" in reason or fact_checks.disputed_resolution(row["decision"], reason)
-                or any(fact_checks.contradictions(reason)) or not reason
-                or re.fullmatch(r"(?i)(done|ok|todo|已处理|已修改|同意|采纳|驳回)[。.！!]*", reason)):
+                or any(fact_checks.contradictions(reason)) or not fact_checks.substantive_reason(reason)):
             continue
         kept.append(row)
     return kept, sorted(expected - {r["issue"] for r in kept})

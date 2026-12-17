@@ -1,9 +1,12 @@
 """Opt-in replay. Use copies of the archived files only, never open a live study database.
 
 Set MISAKA_PILOT_ONLINE to the V3 online directory and MISAKA_PILOT_TRIALS to
-research-trials. Only the selected frozen inputs are copied. The two passes
-use the same frozen candidates. The second adds independent row calculations for
-older records that lack declarative sample rules. No trial code or providers are run.
+research-trials. Set MISAKA_PILOT_REPLAY_MANIFEST to the same private JSON used
+by ``test_pilot_progress_replay.py``; its ``cases`` object maps ``standard-07``,
+``standard-08`` and ``deep-09`` to candidate SHA-256 digests. Only the selected
+frozen inputs are copied. The two passes use the same frozen candidates. The
+second adds independent row calculations for older records that lack declarative
+sample rules. No trial code or providers are run.
 """
 
 import hashlib
@@ -31,12 +34,16 @@ from misaka.core.research import (
 
 ONLINE = os.environ.get("MISAKA_PILOT_ONLINE")
 TRIALS = os.environ.get("MISAKA_PILOT_TRIALS")
-pytestmark = pytest.mark.skipif(not ONLINE or not TRIALS, reason="Requires the frozen V3 studies and trial files")
-CASES = {
-    "standard-07": "f0bac42b1738b824b82065d27855e83463d70e8b7b318f85bb2ac1933c7629c8",
-    "standard-08": "ca26283a3a95507b138ea47824250490a4265dfa2a8f13f75746bc3974d66579",
-    "deep-09": "e4b8e6074f8460769a60134dfdf43525ac7e1df5922bf70e9ba312963f740347",
-}
+MANIFEST = os.environ.get("MISAKA_PILOT_REPLAY_MANIFEST")
+pytestmark = pytest.mark.skipif(
+    not ONLINE or not TRIALS or not MANIFEST,
+    reason="Requires the frozen V3 studies, trial files and private replay manifest",
+)
+CASES = ("standard-07", "standard-08", "deep-09")
+if ONLINE and TRIALS and MANIFEST:
+    _CASE_HASHES = json.loads(Path(MANIFEST).read_text(encoding="utf8"))["cases"]
+else:
+    _CASE_HASHES = {}
 
 
 def _load(path):
@@ -153,7 +160,7 @@ def _employment(body, read):
 @pytest.mark.parametrize("case", CASES)
 def test_replay_frozen_study(study, case, monkeypatch):
     source = study
-    assert hashlib.sha256((source / "candidate.md").read_bytes()).hexdigest() == CASES[case]
+    assert hashlib.sha256((source / "candidate.md").read_bytes()).hexdigest() == _CASE_HASHES[case]
     pins = {f["file"]: f["sha256"] for f in _load(source / "sources.json")}
 
     def read(name, sources):
@@ -169,7 +176,7 @@ def test_replay_frozen_study(study, case, monkeypatch):
         run = runs.get(con, _load(source / "summary.json")["id"])
         previous = runs.artifacts(con, run["id"], kind="final")[-1]
         original = json.loads(previous["metadata_json"])
-        assert original["candidate_sha256"] == CASES[case]
+        assert original["candidate_sha256"] == _CASE_HASHES[case]
         assert original["quality"] == "limited" and not original["resolutions"]
         before = runs.artifact_text(previous)
         draft = runs.artifact(con, original["artifact"])
@@ -190,7 +197,7 @@ def test_replay_frozen_study(study, case, monkeypatch):
         assert "missing_answer" in {i["code"] for i in empty["issues"]}
         for rule in (None, recheck):
             result, _, meta = report._publishable(con, run, {}, None, draft, review, target, None, recheck=rule)
-            assert meta["candidate_sha256"] == CASES[case]
+            assert meta["candidate_sha256"] == _CASE_HASHES[case]
             assert meta["quality"] == "limited" and meta["restricted"]
             assert meta["delivered_sha256"] == drafts.digest(result)
             runs.write_text(con, run["id"], "final", "Final", runs.run_path(run, "final.md"), result,

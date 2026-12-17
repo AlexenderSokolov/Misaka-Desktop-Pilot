@@ -840,6 +840,16 @@ class ModelRuntime:
             from misaka.ai.providers.step5_air import check_endpoint
 
             check_endpoint(requestModel)
+        if model.provider.startswith("desktop-chatgpt-"):
+            from misaka.core import chatgpt
+
+            if (apiKey not in (None, chatgpt.MARKER) or resolution.auth.apiKey != chatgpt.MARKER or headers
+                    or into is not ProviderStreamOptions):
+                raise ModelsError("auth", chatgpt.PROBLEM)
+            # Do not hand the plan token to callbacks or the ordinary key cache.
+            access = await asyncio.to_thread(chatgpt.access_for, requestModel)
+            prepared = _mergeRequestOptions(options, apiKey=access, headers=None, env=None, into=into)
+            return provider, requestModel, prepared.model_copy(update={"maxRetries": 0})
         tokenKey = (model.provider, read_field(options, "sessionId"))
         token = _authToken(ModelAuth(apiKey=resolution.auth.apiKey, headers=headers)) if apiKey is None else None
         if token:

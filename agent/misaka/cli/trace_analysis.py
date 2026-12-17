@@ -60,6 +60,11 @@ def _group(rows):
         if row["reasoning"] is not None:
             counts["reasoning"] += row["reasoning"]
             counts["reasoning_observed"] += 1
+        for key in ("sent_input", "cache_miss", "retrieval_hits", "retrieval_misses",
+                    "citations", "compression_source_tokens", "estimated_cost_usd"):
+            if row.get(key) is not None:
+                counts[key] = counts.get(key, 0) + row[key]
+                counts[key + "_observed"] = counts.get(key + "_observed", 0) + 1
         if row["exclusive_ms"] is not None:
             counts["exclusive_ms"] += row["exclusive_ms"]
             counts["timed_requests"] += 1
@@ -154,6 +159,9 @@ def analyze(data, by="context"):
             or not 0 <= reasoning <= tokens["output"]
         ):
             reasoning = None
+        retrieval = item.get("retrieval") or {}
+        citations = item.get("citations") or {}
+        compression = item.get("compression") or {}
         card = item.get("card_id")
         node, role = cards.get(card, (None, None))
         row = {
@@ -163,6 +171,13 @@ def analyze(data, by="context"):
             "status": item["status"],
             "tokens": tokens,
             "reasoning": reasoning,
+            "sent_input": item.get("sent_input"),
+            "cache_miss": item.get("cache_miss"),
+            "retrieval_hits": retrieval.get("hits"),
+            "retrieval_misses": retrieval.get("misses"),
+            "citations": citations.get("citations"),
+            "compression_source_tokens": compression.get("source_tokens"),
+            "estimated_cost_usd": item.get("estimated_cost_usd"),
             "mode": start.get("research_mode", mode),
             "card": card,
             "node": start.get("node_id") or node,
@@ -206,21 +221,23 @@ def analyze(data, by="context"):
 def render(result):
     lines = [
         f"Trace {result['run_id']} by {result['by']} ({result['recording']})",
-        "Group                  Requests   Confirmed     Uncached       Cached       Output   Reasoning*   Missing",
+        "Group                  Requests   Confirmed     Uncached       Cached       Output   Reasoning*      Sent In    Cache Miss   Retrieval   Citations   Compression       Cost     Missing",
     ]
     for label, stats in [*result["groups"].items(), ("Total", result["totals"])]:
         fields = (
-            "requests",
-            "total",
-            "input",
-            "cache_read",
-            "output",
-            "reasoning",
-            "missing",
+            "requests", "total", "input", "cache_read", "output", "reasoning",
+            "sent_input", "cache_miss", "retrieval_hits", "citations",
+            "compression_source_tokens", "estimated_cost_usd", "missing",
         )
-        values = [str(stats.get(f, "-" if f == "reasoning" else 0)) for f in fields]
+        values = []
+        for field in fields:
+            value = stats.get(field)
+            if field == "estimated_cost_usd" and value is not None:
+                values.append(f"${value:.6f}")
+            else:
+                values.append(str(value) if value is not None else "-")
         lines.append(f"{label:<22}" + "".join(v.rjust(12) for v in values))
     lines.append(
-        "* Observed reasoning is included in output. Use --json for individual receipts and estimates."
+        "* Observed reasoning is included in output. Sent input includes cache reads/writes; unknown cost stays '-'. Use --json for individual receipts and estimates."
     )
     return "\n".join(lines)

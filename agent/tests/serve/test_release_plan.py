@@ -1,6 +1,7 @@
 """The desktop dry run never modifies existing release assets."""
 
 import json
+import re
 import struct
 from pathlib import Path
 from types import SimpleNamespace
@@ -181,6 +182,30 @@ def test_ci_dry_runs_have_no_publish_or_signing_credentials():
         assert "gh release upload" not in workflow
         assert "secrets." not in workflow and "--clobber" not in workflow
         assert "--verify-only" in workflow
+
+
+def test_windows_smoke_passes_normalized_absolute_paths_to_nsis():
+    smoke = (ROOT / "release/desktop/windows-smoke.ps1").read_text(encoding="utf-8")
+    assert "$Candidate = (Resolve-Path $Candidate).Path" in smoke
+    assert "$Gui = (Resolve-Path $Gui).Path" in smoke
+    paths = {
+        "$ownedFiles": "$Candidate 'installed-files.nsh'",
+        "$payload": "$Candidate 'win-unpacked'",
+        "$broken": "$env:RUNNER_TEMP 'broken-upgrade.exe'",
+        "$installerScript": "$Gui 'apps/desktop/build/installer.nsi'",
+    }
+    for variable, expression in paths.items():
+        pattern = (
+            rf"{re.escape(variable)} = \[IO\.Path\]::GetFullPath"
+            rf"\(\(Join-Path {re.escape(expression)}\)\)"
+        )
+        assert re.search(pattern, smoke), variable
+    command = next(line for line in smoke.splitlines() if "& makensis" in line)
+    assert all(variable in command for variable in paths)
+    assert "$Candidate/installed-files.nsh" not in smoke
+    assert "$Gui/apps/desktop/build/installer.nsi" not in smoke
+    assert "Add-Content -LiteralPath $index -Value '<!-- fixture -->'" in smoke
+    assert "if ($failed.ExitCode -ne 43)" in smoke
 
 
 @pytest.mark.parametrize("key", ("linux-x86_64", "darwin-arm64"))

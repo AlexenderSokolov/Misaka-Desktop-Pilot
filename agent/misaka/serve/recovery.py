@@ -49,9 +49,9 @@ async def control_run(command: RunCommand):
         if not command.running and await recoverable(con, run):
             await command.launch(resume=False, text="")
     elif command.action == "resume":
-        if (command.running or run["status"] in {"stopping", "done"}
+        if (command.running or run["status"] in {"stopping", "done", "revoked"}
                 or not await recoverable(con, run)):
-            raise HTTPException(409, "仍有执行者或尚未确认其已退出，请刷新后重试。")
+            raise HTTPException(409, "研究已撤权或仍有执行者，尚未确认其已退出，请刷新后重试。")
         if run["status"] == "waiting_input" and not command.text.strip():
             raise HTTPException(400, "请先回答研究中的问题。")
         await command.launch(resume=True, text=command.text.strip())

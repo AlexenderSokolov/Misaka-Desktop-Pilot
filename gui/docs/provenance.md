@@ -20,5 +20,5 @@
 
 ## 0.2.1 视觉调整
 
-- 界面拉丁字母和数字使用 Geist Variable，中文使用 Noto Sans SC Variable。Fontsource 的两个包由 pnpm 锁定。Vite 将字体文件打包为本地资源，预览脚本在独立 HTML 内嵌入字体。授权文字收录在 THIRD_PARTY_NOTICES.md。
+- 界面拉丁字母和数字使用 Geist Variable，中文使用 Noto Sans SC Variable，日文优先使用 Noto Sans JP Variable（界面语言为 `ja` 时排在 SC 之前，其余语言列在 SC 之后作为 CJK 回退）。Fontsource 的三个包由 pnpm 锁定。Vite 将字体文件打包为本地资源，预览脚本在独立 HTML 内嵌入字体。授权文字收录在 THIRD_PARTY_NOTICES.md。
 - community/theme 保留原始社区配色。palettes.ts 调整经典主题的中性色、强调色和其他主题的文字对比度。NavigationIcons.tsx 提供按项目、史料、论文、天文和模型绘制的图形，沿用 Lucide 的尺寸与接口。

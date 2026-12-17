@@ -65,7 +65,7 @@ def test_legacy_creation_requires_authorized_calls_before_any_launch(client, mod
     assert denied.status_code == 409 and "请在配套新版设置本次调用上限" in denied.json()["error"]
     for cap in [0, -1, True, 2.5, "2", 2**63]:
         assert client.post(RUNS, json={**body, "maxCalls": cap}).status_code == 400
-    assert client.post(RUNS, json={**body, "mode": "standard", "maxCalls": 1}).status_code == 400
+    assert client.post(RUNS, json={**body, "mode": "light", "maxCalls": 1}).status_code == 400
     assert not client.get(RUNS, params={"workspaceId": wid}).json()["runs"]
     assert not list((client.app.state.root / "studies").glob("*"))
     launch.assert_not_awaited()
@@ -92,8 +92,111 @@ def test_legacy_creation_requires_authorized_calls_before_any_launch(client, mod
     assert not model.requests
 
 
+def test_graph_mode_output_language_and_legacy_defaults(client, model, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from misaka.serve import research
+
+    wid = workspace(client)
+    for sid in ["10032", "10033"]:
+        assert client.post(API + "/setup/sister", json={"id": sid}).status_code == 200
+    added = client.post(f"{API}/workspaces/{wid}/materials", params={"name": "模式.txt"},
+                        content="只使用这份材料。".encode()).json()
+    launch = AsyncMock()
+    monkeypatch.setattr(research.Research, "launch", launch)
+    standard = {
+        "workspaceId": wid, "question": "核对材料", "requestId": "standard",
+        "sourceIds": [added["id"]], "maxCalls": 3, "mode": "standard",
+        "outputLanguage": "ja", "maxDepth": 1, "maxNodes": 6,
+        "parallel": 1, "sisterParallel": 2,
+    }
+    preview = client.post(RUNS + "/preview", json=standard)
+    assert preview.status_code == 200, preview.text
+    plan = preview.json()
+    assert plan["limits"]["mode"] == "standard"
+    assert plan["limits"]["max_depth"] == 0 and plan["limits"]["max_nodes"] == 1
+    assert plan["limits"]["output_language"] == "ja"
+    created = client.post(RUNS, json={**standard, "expectedModels": plan["models"],
+                                      "previewDigest": plan["digest"]})
+    assert created.status_code == 201, created.text
+    with closing(tasks.connect(CFG["db"])) as con:
+        limits = runs.limits(runs.get(con, created.json()["id"]))
+    assert limits["mode"] == "standard" and limits["output_language"] == "ja"
+
+    legacy = {
+        "workspaceId": wid, "question": "旧客户端", "requestId": "legacy-graph",
+        "sourceIds": [added["id"]], "maxCalls": 4, "maxDepth": 2,
+        "maxNodes": 4, "parallel": 2, "sisterParallel": 3,
+    }
+    old_plan = client.post(RUNS + "/preview", json=legacy)
+    assert old_plan.status_code == 200, old_plan.text
+    old = client.post(RUNS, json={**legacy, "expectedModels": old_plan.json()["models"],
+                                  "previewDigest": old_plan.json()["digest"]})
+    assert old.status_code == 201, old.text
+    with closing(tasks.connect(CFG["db"])) as con:
+        limits = runs.limits(runs.get(con, old.json()["id"]))
+    assert limits["mode"] == "deep" and limits["max_depth"] == 2
+    assert limits["max_nodes"] == 4 and "output_language" not in limits
+    assert research._digest_exclusions(research.Launch(**legacy)) == {"mode", "outputLanguage"}
+
+    assert client.post(RUNS + "/preview", json={**standard, "maxNodes": 2}).status_code == 400
+    assert client.post(RUNS + "/preview", json={**standard, "outputLanguage": "fr"}).status_code == 400
+    assert client.post(RUNS + "/preview", json={**standard, "maxCalls": 0}).status_code == 400
+    saved = client.post(API + "/setup/preferences", json={
+        "scope": "project", "workspaceId": wid, "revision": 0,
+        "values": {"limit": 1},
+    })
+    assert saved.status_code == 200, saved.text
+    assert client.post(RUNS + "/preview", json={**standard, "maxCalls": 2}).status_code == 409
+
+    other = workspace(client, "其他项目")
+    foreign = client.post(f"{API}/workspaces/{other}/materials", params={"name": "外项目.txt"},
+                          content="不可外发。".encode()).json()
+    assert client.post(RUNS + "/preview", json={**standard, "sourceIds": [foreign["id"]],
+                                                "maxCalls": 1}).status_code == 404
+    assert launch.await_count == 2
+
+
+def _record_request(req):
+    """Optionally preserve wire payloads for the paired GUI acceptance run."""
+    path = os.environ.get("MISAKA_TEST_MODEL_LOG")
+    if not path:
+        return
+    line = json.dumps({"pid": os.getpid(), "path": req.path, "body": req.body}, ensure_ascii=False).encode() + b"\n"
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_BINARY", 0), 0o600)
+    try:
+        if os.write(fd, line) != len(line):
+            raise OSError("short model log write")
+    finally:
+        os.close(fd)
+
+
+def _reading_reply(req):
+    text = json.dumps({
+        "summary": "只核对指定节点的边界。",
+        "understanding": "保留材料中的限定。",
+        "quotes": [{"material": 1, "page": 1, "quote": "外来流民"}],
+        "questions": ["户籍边界如何确定？"],
+    }, ensure_ascii=False)
+    events = [
+        {"type": "message_start", "message": {"id": "local-message", "type": "message", "role": "assistant",
+            "model": req.body.get("model", "local-model"), "content": [], "stop_reason": None,
+            "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 0}}},
+        {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+        {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": text}},
+        {"type": "content_block_stop", "index": 0},
+        {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+         "usage": {"output_tokens": 3}},
+        {"type": "message_stop"},
+    ]
+    return Reply(body="".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode())
+
+
 def _reply(req):
     """A model that prepares a real plan through the registered workflow tool."""
+    _record_request(req)
+    if "# Reading action:" in str(req.body["messages"][-1]["content"]):
+        return _reading_reply(req)
     plan = {"status": "ready", "plan_markdown": "核对甲县志",
             "tasks": [{"local_id": "source", "title": "甲县志", "question": "何时发生水灾？",
                        "rationale": "核对记载", "assignee": "10032", "assignee_reason": "primary source",
@@ -154,7 +257,7 @@ def _reply(req):
             tool, args = "misaka_research_report", {"markdown": "# 最终报告\n\n甲县志记载水灾发生于八月 [1:1]。"}
     events = [
         {"type": "message_start", "message": {"id": "local-message", "type": "message", "role": "assistant",
-            "model": "local-model", "content": [], "stop_reason": None,
+            "model": req.body.get("model", "local-model"), "content": [], "stop_reason": None,
             "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 0}}},
         {"type": "content_block_start", "index": 0, "content_block":
             {"type": "tool_use", "id": call_id, "name": tool, "input": {}}
@@ -188,11 +291,18 @@ def model(monkeypatch, tmp_path):
     monkeypatch.setenv("PYTHONPATH", os.pathsep.join((str(guard), str(Path(__file__).resolve().parents[2]))))
     home.path("models").parent.mkdir(parents=True, exist_ok=True)
     with captureServer(_reply) as server:
-        home.path("models").write_text(json.dumps({"providers": {"local-fixture": {
+        catalog = {"providers": {"local-fixture": {
             "baseUrl": server.baseUrl, "api": "anthropic-messages", "apiKey": "local-only-test",
             "models": [{"id": "local-model", "name": "Local", "input": ["text"], "reasoning": False,
                         "maxTokens": 2048, "contextWindow": 200000,
-                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}]}}}))
+                        "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0}}]}}}
+        if os.environ.get("MISAKA_TEST_MODEL_LOG"):
+            catalog["providers"]["local-fixture"]["models"].append({
+                "id": "local-alternate", "name": "Alternate", "input": ["text"], "reasoning": True,
+                "maxTokens": 4096, "contextWindow": 32768,
+                "cost": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
+            })
+        home.path("models").write_text(json.dumps(catalog))
         home.path("settings").write_text(json.dumps({"defaultProvider": "local-fixture", "defaultModel": "local-model"}))
         yield server
 
@@ -306,7 +416,8 @@ def test_native_workers_finish_authenticated_report(client, model):
     added = client.post(f"{API}/workspaces/{wid}/materials", params={"name": "甲县志.txt"},
                         content="甲县志记载水灾在八月。".encode()).json()
     data = {"workspaceId": wid, "question": "水灾发生在几月？", "requestId": "launch",
-            "sourceIds": [added["id"]], "maxDepth": 1, "maxNodes": 1, "planApproval": True, "maxCalls": 100}
+            "sourceIds": [added["id"]], "maxDepth": 1, "maxNodes": 1, "planApproval": True, "maxCalls": 100,
+            "outputLanguage": "en"}
     unselected = client.post(f"{API}/workspaces/{wid}/materials", params={"name": "未选.txt"},
                              content="绝不外发的原文".encode()).json()
     other = workspace(client, "另一项目")
@@ -339,6 +450,16 @@ def test_native_workers_finish_authenticated_report(client, model):
         names = {t["name"] for t in request.body.get("tools", [])}
         assert request.body["model"] == ("local-sister" if "misaka_card_complete" in names else "local-model")
         assert not names.intersection({"bash", "web_search", "misaka_research_start", "misaka_research_consent"})
+    assert any(
+        "English" in str(request.body)
+        for request in model.requests
+        if "misaka_research_assign" in {t["name"] for t in request.body.get("tools", [])}
+    )
+    assert any(
+        "English" in str(request.body)
+        for request in model.requests
+        if "misaka_card_complete" in {t["name"] for t in request.body.get("tools", [])}
+    )
 
 def test_interruption_rechecks_owner_and_restores_pending_plan(client, model, monkeypatch):
     original = asyncio.create_subprocess_exec

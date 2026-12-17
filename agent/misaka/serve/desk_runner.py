@@ -6,8 +6,8 @@ import asyncio
 from starlette.exceptions import HTTPException
 
 from misaka.core.research import desk as engine
-from misaka.core.research import desk_tools
-from misaka.serve import desk_board, desk_model
+from misaka.core.research import desk_scope, desk_tools
+from misaka.serve import desk_board, desk_model, generation, market, preferences
 from misaka.serve import desk_store as store
 
 
@@ -24,7 +24,19 @@ async def validate_plan(run):
     if not run["practice"]:
         if budget(run["limit"]) < run["limit"]:
             raise HTTPException(409, "本次计划超过项目上限，请缩小调用额度。")
-        await desk_model.confirm(run["model"], run["members"], run["memberModels"])
+        prefs = preferences.effective(run.get("workspaceId"))
+        stage_models = {name: prefs.stageModels[stage] for name in run["members"]
+                        if (stage := generation.stage_for(run, name)) in prefs.stageModels}
+        with preferences.research_scope(run.get("workspaceId")):
+            capabilities = await desk_model.confirm(run["model"], run["members"], run["memberModels"], stage_models)
+        if capabilities is not None and "generationSettings" in run:
+            resolved = generation.plan_options(run, prefs, capabilities)
+            if "generationResolved" in run and resolved != run["generationResolved"]:
+                raise HTTPException(409, "模型、接收地址或生成参数已变化。请修改计划后重新批准。")
+            return resolved
+        if (run.get("generationResolved") or run.get("generationSettings") or run.get("rolesGeneration")
+                or prefs.allowedLocalModel):
+            raise HTTPException(409, "暂时无法核对模型参数，请检查服务。")
 
 
 def current(state, rid, attempt):
@@ -38,6 +50,8 @@ def current(state, rid, attempt):
 def check(root, wid, rid, attempt):
     with store.transaction(root, wid) as (db, state):
         run = current(state, rid, attempt)
+        preferences.enforce_research(wid, run)
+        market.validate(root, wid, run)
         if run.get("nativeRunId"):
             desk_board.verify(db, run)
         if not run["practice"] and run["used"] > budget(run["limit"]):
@@ -45,12 +59,39 @@ def check(root, wid, rid, attempt):
         store.permitted(root, wid, run)
 
 
+def _handoff(root, wid, run, stage, pages):
+    market.validate(root, wid, run)
+    config = run.get("generationResolved", {}).get(stage["by"])
+    grant = config["contextWindow"] - config["maxOutput"] if config else None
+    # Start with the full useful budget. Recompute after methods and handoff
+    # overhead, preserving authorized originals at both ends and the middle.
+    chars = min(500_000, grant * 3) if grant else None
+    while True:
+        coverage = []
+        request = {**run, "_pageBudget": chars, "_pageCoverage": coverage} if config else run
+        prompt, used = desk_tools.handoff(request, stage, pages, run["_sealed"])
+        directory = stage["kind"] == "select" or desk_tools.can_lookup(run, stage, pages, used, run["_sealed"])
+        prompt, applied = market.apply_method(root, wid, run, stage, prompt)
+        if not config:
+            return prompt, used, directory, applied, coverage
+        estimate = generation.payload_tokens({"messages": [{"role": "user", "content": prompt}]})
+        if estimate + 32 <= grant:
+            return prompt, used, directory, applied, coverage
+        if not coverage or chars <= max(64, len(coverage) * 32):
+            raise HTTPException(409, "材料目录、必需原文与研究要求超出窗口，尚未发送。请减少页段或调整窗口。")
+        chars = max(len(coverage) * 32, int(chars * min(.75, grant / estimate)))
+
+
 def start_step(root, wid, rid, attempt):
     with store.transaction(root, wid, board=True) as (db, state):
         run = current(state, rid, attempt)
+        preferences.enforce_research(wid, run)
         source, pages = store.permitted(root, wid, run)
+        from misaka.serve.desk_extensions import park
+        if park(db,wid,state,run):
+            return None
         stage = run["stages"][len(run["_sealed"])]
-        prompt, used = desk_tools.handoff(run, stage, pages, run["_sealed"])
+        prompt, used, directory, applied, coverage = _handoff(root, wid, run, stage, pages)
         if not used and stage["kind"] != "select":
             raise HTTPException(409, "授权页缺少可读文字，已暂停。")
         if not run["practice"]:
@@ -59,13 +100,21 @@ def start_step(root, wid, rid, attempt):
                 raise HTTPException(409, "剩余额度不足以完成已批准步骤。不会自动追加请求。")
             run["used"] += 1
         model = run["memberModels"].get(stage["by"], run["model"])
+        locations = [desk_scope.location(run, k) for k in used]
+        first = set(desk_scope.first_pages(pages)) if stage["kind"] != "cold" else set()
         receipt = {"id": store.token(), "by": stage["by"], "kind": stage["kind"],
-                   "firstPages": [] if stage["kind"] == "cold" else used[:4],
-                   "model": model, "pages": used, "sourceVersion": source.digest, "status": "reserved"}
+                   "firstPages": [desk_scope.address(k)[1] for k in used if k in first],
+                   "model": model, "locations": locations, "pages": [p["page"] for p in locations],
+                   "sourceVersion": source.digest, "status": "reserved"}
+        if coverage:
+            receipt["pageCoverage"] = coverage
+        if applied:
+            receipt["method"] = applied
         receipt.update(requestId=receipt["id"], role=stage["kind"], inputChars=len(prompt),
                        stageIndex=len(run["_sealed"]))
-        if stage["kind"] == "select" or desk_tools.LOOKUP in prompt:
-            receipt["directoryPages"] = list(pages)
+        if directory:
+            receipt["directoryPages"] = [desk_scope.address(k)[1] for k in pages]
+            receipt["directoryLocations"] = [desk_scope.location(run, k) for k in pages]
         if run.get("nativeRunId"):
             desk_board.reserve(db, root, wid, run, receipt, stage)
         if stage["kind"] not in ("select", "cold"):
@@ -87,6 +136,8 @@ def finish_step(root, wid, rid, attempt, stage, answer):
             answer, tokens, truncated, *route = answer
             if route and route[0]:
                 run["receipts"][-1]["responseModel"] = route[0]
+            if len(route) > 1:
+                run["receipts"][-1]["contextUsage"] = route[1]
             run["receipts"][-1]["tokens"] = tokens
             if truncated:
                 run["receipts"][-1]["truncated"] = True
@@ -94,12 +145,23 @@ def finish_step(root, wid, rid, attempt, stage, answer):
         receipt = run["receipts"][-1]
         if run.get("nativeRunId"):
             desk_board.settle(db, run, receipt)
+        if run.get("toolBindings") and not receipt.get("truncated"):
+            from misaka.serve import desk_bindings
+            if desk_bindings.pause_for_tool(db, run, stage, answer):
+                store.save(db, wid, state)
+                return True
         if stage["kind"] == "select" or (stage["kind"] == "evidence" and answer.strip().startswith(desk_tools.LOOKUP)):
             initial = stage["kind"] == "select"
             if not initial:
                 store.requeue_inquiries(run)
             selected = desk_tools.parse_selection(answer.strip().removeprefix(desk_tools.LOOKUP).strip(), pages)
-            if not selected or (not initial and (stage.get("readPages") or "directoryPages" not in receipt)):
+            if not initial and not run.get("allowSupplement", True) and "directoryPages" in receipt:
+                receipt["supplementDeclined"] = True
+                run["_sealed"].append({"kind": "evidence", "by": stage["by"],
+                                       "text": "作者已拒绝可选补证。此步骤没有新增事实，相关判断待核。"})
+                store.save(db, wid, state)
+                return False
+            if not selected or (not initial and (stage.get("extra") or stage.get("readPages") or "directoryPages" not in receipt)):
                 receipt["invalid"] = True
                 run.update(status="interrupted", phase="选页未通过", error="选页无效或超出批准范围，未追加取材。")
                 desk_board.stop(db, run)
@@ -109,7 +171,8 @@ def finish_step(root, wid, rid, attempt, stage, answer):
             if not initial:
                 run["stages"].insert(len(run["_sealed"]) + 1, {**stage, "readPages": selected, "label": "定向补证"})
             run["_sealed"].append({"kind": "select", "by": stage["by"], "pages": selected})
-            receipt["selectedPages"] = selected
+            receipt["selectedPages"] = [desk_scope.address(k)[1] for k in selected]
+            receipt["selectedLocations"] = [desk_scope.location(run, k) for k in selected]
             store.save(db, wid, state)
             return False
         finished = stage["kind"] == "final"
@@ -135,7 +198,8 @@ def finish_step(root, wid, rid, attempt, stage, answer):
             run["findings"] = [item for item in run["_sealed"] if item["kind"] != "select"]
             run["_sealed"] = []
         else:
-            text, challenge = desk_tools.challenge(answer, receipt["pages"], stage["by"])
+            sent = [desk_scope.selected(run, loc) for loc in receipt["locations"]]
+            text, challenge = desk_tools.challenge(answer, sent, stage["by"], run)
             record = {"kind": stage["kind"], "by": stage["by"], "text": text}
             if challenge:
                 record["challenge"] = challenge
@@ -154,7 +218,7 @@ def interrupt(root, wid, rid, attempt, error, failure=None):
             return
         if isinstance(failure, desk_model.Unsent) and run.get("nativeRunId"):
             desk_board.release_unsent(db, run)
-            error = "本机请求准备失败，已释放本次预留。请检查模型设置和网络组件。"
+            error = str(failure) or "本机请求准备失败，已释放本次预留。请检查模型设置和网络组件。"
         elif isinstance(failure, desk_model.Incomplete):
             last = run["receipts"][-1]
             last.update(status="completed", tokens=failure.tokens, invalid=True)
@@ -174,11 +238,16 @@ async def execute(root, wid, rid, attempt):
             state = await asyncio.to_thread(store.read, root, wid)
             run = current(state, rid, attempt)
             await validate_plan(run)
-            stage, pages, prompt, model = await asyncio.to_thread(start_step, root, wid, rid, attempt)
+            work = await asyncio.to_thread(start_step, root, wid, rid, attempt)
+            if work is None:
+                return
+            stage, pages, prompt, model = work
             if run["practice"]:
                 answer = engine.practice_result(stage, pages)
             else:
-                answer = await desk_model.ask(model, prompt, lambda: check(root, wid, rid, attempt))
+                config = run.get("generationResolved", {}).get(stage["by"])
+                answer = await desk_model.ask(model, prompt, lambda: check(root, wid, rid, attempt),
+                                              *([config] if config else []))
             if await asyncio.to_thread(finish_step, root, wid, rid, attempt, stage, answer):
                 return
     except asyncio.CancelledError:

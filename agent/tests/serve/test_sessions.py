@@ -186,12 +186,22 @@ def test_http_local_extract_does_not_send_across_projects(tmp_path):
         wid, other = [client.post(workspaces, json={"name": name}).json()["id"] for name in ["县志", "家谱"]]
         material = client.post(f"{workspaces}/{wid}/materials", params={"name": "甲.md"},
                                content="甲县有水灾记载。".encode()).json()
+        desk_url = f"{workspaces}/{wid}/desk"
+        version = client.get(desk_url).json()["revision"]
+        assert client.post(desk_url, json={"action":"privacy", "requestId":"local-only", "revision":version,
+                                          "sourceId":material["id"], "localOnly":True}).is_success
         view = client.post(sessions, json={"workspaceId": wid, "title": "文献"}).json()
         second = client.post(sessions, json={"workspaceId": other, "title": "资料"}).json()
         send = command(view, text="水灾", sourceIds=[material["id"]])
         path = sessions + "/" + view["id"]
         assert client.post(path + "/commands", json=send).json()["status"] == "accepted"
         assert wait_for_receipt(client, send["requestId"])["status"] == "completed"
+        transcript = next((root / "transcripts").glob("*" + view["id"] + "*.jsonl"))
+        assert SessionManager.open(str(transcript)).buildSessionContext().messages == []
+        fresh = client.get(path).json()
+        denied = command(fresh, "blocked-input", action="input", text="水灾", sourceIds=[material["id"]])
+        client.post(path + "/commands", json=denied)
+        assert wait_for_receipt(client, "blocked-input")["status"] == "rejected"
         other_path = sessions + "/" + second["id"]
         client.post(other_path + "/commands", json=command(second, "alien-source", sourceIds=[material["id"]]))
         assert wait_for_receipt(client, "alien-source")["status"] == "rejected"

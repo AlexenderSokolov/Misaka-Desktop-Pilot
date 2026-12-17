@@ -1,10 +1,10 @@
 {
   "name": "misaka-desktop",
-  "version": "0.3.0",
+  "version": "0.6.0",
   "productName": "Misaka",
-  "description": "Misaka 本地研究工作台（未签名内测版）",
+  "description": "Misaka 本地研究工作台",
   "author": "Luciole Studio",
-  "homepage": "https://github.com/Luciole-Studio/Misaka-Agent",
+  "homepage": "https://github.com/AlexenderSokolov/Misaka-Desktop-Pilot",
   "license": "Apache-2.0",
   "private": true,
   "main": "dist/main.js",

@@ -60,23 +60,25 @@ export function treeSha256(root: string): string {
 
 // Accept only the native pairs in the release plan. The launcher never executes
 // an arbitrary string from the manifest, even if both digests happen to match.
-export function desktopLayout(platform: string, arch: string) {
+export function desktopLayout(platform: string, arch: string, stable = false) {
   if (!((platform === "win32" || platform === "linux") && arch === "x64")
     && !(platform === "darwin" && arch === "arm64")) throw new Error("incompatible");
   return {
     platform, arch, python: platform === "win32" ? "python/python.exe" : "python/bin/python3",
-    tools: "tools", signature: platform === "darwin" ? "adhoc-internal" : "unsigned-internal"
+    tools: "tools", signature: stable
+      ? (platform === "darwin" ? "developer-id-notarized" : platform === "win32" ? "authenticode" : "ed25519-manifest")
+      : (platform === "darwin" ? "adhoc-internal" : "unsigned-internal")
   };
 }
 
 export function createManifest({ agent, web, platform = process.platform, arch = process.arch,
-  guiVersion, guiCommit, agentVersion, agentCommit }: Source & {
-    agent: string; web: string; platform?: string; arch?: string;
+  guiVersion, guiCommit, agentVersion, agentCommit, stable = false }: Source & {
+    agent: string; web: string; platform?: string; arch?: string; stable?: boolean;
   }) {
   const source = { guiVersion, guiCommit, agentVersion, agentCommit };
   validateSource(source);
   return {
-    ...source, schema: 2, ...desktopLayout(platform, arch),
+    ...source, schema: 2, ...desktopLayout(platform, arch, stable),
     apiMajor: 1, runtimeSha256: treeSha256(agent), webSha256: treeSha256(web)
   };
 }
@@ -104,6 +106,7 @@ function checkExecutable(file: string, platform: string) {
 }
 
 export interface Verification {
+  stable?: boolean;
   resources: string;
   manifest: ReturnType<typeof createManifest>;
   guiVersion: string;
@@ -111,9 +114,9 @@ export interface Verification {
   arch: string;
 }
 
-export function verifyBundle({ resources, manifest, guiVersion, platform, arch }: Verification): VerifiedBundle {
+export function verifyBundle({ resources, manifest, guiVersion, platform, arch, stable = false }: Verification): VerifiedBundle {
   validateSource(manifest);
-  const layout = desktopLayout(platform, arch);
+  const layout = desktopLayout(platform, arch, stable);
   const fields = new Set([...Object.keys(layout), "schema", "apiMajor", "guiVersion", "guiCommit",
     "agentVersion", "agentCommit", "runtimeSha256", "webSha256"]);
   if (manifest.schema !== 2 || manifest.apiMajor !== 1 || manifest.guiVersion !== guiVersion

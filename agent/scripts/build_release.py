@@ -249,7 +249,7 @@ def _remove_linker_scripts(prefix: Path) -> None:
         data = path.read_bytes()
         if not data.isascii() or b"\0" in data:
             continue
-        script = re.sub(rb"/\*.*?\*/", b"", data, flags=re.S).strip()
+        script = re.sub(rb"/\*.*?\*/", b"", data, flags=re.DOTALL).strip()
         if re.fullmatch(rb"(?:OUTPUT_FORMAT\s*\([^)]*\)\s*)?(?:INPUT|GROUP)\s*\([\s\w.()+,=/:\-]+\)\s*;?", script):
             path.unlink()
 
@@ -761,7 +761,8 @@ def desktop_environment(home: Path) -> dict[str, str]:
 def probe_desktop(python: Path, version: str, env: dict[str, str]) -> None:
     """Resolve serve from the installed package, never the checkout or user site."""
     script = (
-        "from importlib.metadata import version; import sys, uvicorn, starlette; "
+        "from importlib.metadata import version; import sys, uvicorn, starlette, jwt; "
+        "from cryptography.hazmat.primitives.asymmetric import rsa; "
         "from misaka.serve.app import create_app; "
         "sys.exit(0 if version('misaka') == sys.argv[1] else 'wrong Misaka version')"
     )

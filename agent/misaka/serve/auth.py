@@ -14,12 +14,14 @@ class Principal:
     expires: float
     is_desktop: bool = False
     is_manager: bool = False
+    project_link: str | None = None
 
 
 @dataclass(frozen=True)
 class Ticket:
     expires: float
     desktop: bool
+    project_link: str | None = None
 
 
 class Pairing:
@@ -41,7 +43,9 @@ class Pairing:
         self._sessions[token] = Principal(self._desktop_id, float("inf"), True, True)
         return token
 
-    def issue_code(self, *, desktop: bool = False) -> str:
+    def issue_code(self, *, desktop: bool = False, project_link: str | None = None) -> str:
+        if desktop and project_link:
+            raise ValueError("A project grant cannot authorize a desktop client.")
         now = self._now()
         self._codes = {k: t for k, t in self._codes.items() if t.expires > now}
         if sum(t.desktop == desktop for t in self._codes.values()) >= 16:
@@ -49,11 +53,11 @@ class Pairing:
         while True:
             code = (
                 secrets.token_urlsafe(32)
-                if desktop
+                if desktop or project_link
                 else f"{secrets.randbelow(10**8):08d}"
             )
             if code not in self._codes:
-                self._codes[code] = Ticket(now + self.CODE_TTL, desktop)
+                self._codes[code] = Ticket(now + self.CODE_TTL, desktop, project_link)
                 return code
 
     def exchange(self, code: str) -> str:
@@ -81,7 +85,8 @@ class Pairing:
             del self._sessions[peers[0]]
         token = secrets.token_urlsafe(32)
         client_id = self._desktop_id if desktop else secrets.token_hex(16)
-        self._sessions[token] = Principal(client_id, now + self.SESSION_TTL, desktop)
+        expires = ticket.expires if ticket.project_link else now + self.SESSION_TTL
+        self._sessions[token] = Principal(client_id, expires, desktop, project_link=ticket.project_link)
         return token
 
     def authenticate(self, authorization: str) -> Principal:

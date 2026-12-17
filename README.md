@@ -1,4 +1,6 @@
-# Misaka Desktop Pilot
+# Misaka Desktop Pilot 0.6.0
+
+[桌面与 CLI 操作对照](agent/docs/desktop/cli-coverage.md) · [发行检查](agent/release/desktop/README.md)。本仓使用锁定的公开上游与源码覆盖层。本次源文件清单由 source-lock.json 固定，需要重新运行本版本的原生检查。
 
 社区实验版，面向研究者的本地共读与研究工作台。保留浏览器入口和独立桌面端。桌面端随附配套的本机服务。
 
@@ -30,7 +32,7 @@ python ../Misaka-Desktop-Pilot/start.py
 
 在仓库的同级空目录下运行 `python ../Misaka-Desktop-Pilot/prepare.py`，即可得到供 [桌面构建说明](gui/apps/desktop/README.md) 使用的独立 agent 和 gui 工作区。需要 Python 3.13、Git 和首次访问上游仓库的网络连接。构建使用已提交的源码。详见 [工作台使用方法](agent/docs/joint-pilot.md)。
 
-[Desktop verification](https://github.com/AlexenderSokolov/Misaka-Desktop-Pilot/actions/workflows/pilot.yml) 由维护者手动启动，在 Windows x64、Linux x64 和 Apple Silicon 上分别进行原生验证。详情以各次运行结果为准。工作流仅保留校验值和构建清单，无自动发布。预览构建尚无公开发行签名和公证。请勿在公开的提交、问题或日志中包含个人材料、模型配置、密钥或本机工作记录。
+[Desktop verification](https://github.com/AlexenderSokolov/Misaka-Desktop-Pilot/actions/workflows/pilot.yml) 由维护者手动启动，在 Windows x64、Linux x64 和 Apple Silicon 上分别进行原生验证。详情以各次运行结果为准。手动全量构建上传候选安装包，各原生任务上传构建清单与校验值，tests 任务上传测试日志，均保留 7 天；无自动发布。预览构建尚无公开发行签名和公证。请勿在公开的提交、问题或日志中包含个人材料、模型配置、密钥或本机工作记录。
 
 ### 桌面端运行条件
 
