@@ -85,7 +85,12 @@ def _authorize(request: Request):
 
 
 async def _error(request, exc: HTTPException):
-    return JSONResponse({"error": exc.detail}, status_code=exc.status_code)
+    fields = getattr(exc, "fields", None)
+    body = {**(fields if isinstance(fields, dict) else {}), "error": exc.detail}
+    code = getattr(exc, "code", None)
+    if isinstance(code, str):
+        body["code"] = code
+    return JSONResponse(body, status_code=exc.status_code)
 
 
 class LocalAccess:
@@ -233,6 +238,7 @@ def create_app(config: ServeConfig) -> Starlette:
         desk_bindings,
         feedback,
         github_access,
+        lcm,
         market,
         model_presets,
         native_reading,
@@ -243,11 +249,13 @@ def create_app(config: ServeConfig) -> Starlette:
         research,
         sessions,
         setup,
+        skills,
         team_actions,
+        web_service,
         workspaces,
     )
 
-    modules = (model_presets, team_actions, project_search, chatgpt_login, feedback, github_access, project_links, native_reading, actions, setup, workspaces, sessions, research, desk, notebook, market, desk_bindings, reading_layers)
+    modules = (model_presets, team_actions, project_search, chatgpt_login, feedback, github_access, lcm, project_links, native_reading, actions, setup, skills, web_service, workspaces, sessions, research, desk, notebook, market, desk_bindings, reading_layers)
     routes = [
         Route("/api/pair", _pair, methods=["POST"]),
         Route("/api/hello", _hello),
@@ -297,6 +305,7 @@ def create_app(config: ServeConfig) -> Starlette:
         "desk",
         "drafts",
         "market",
+        "skillOperations",
         "preferences",
         "deskMaterials",
         "deskPlanEdit",
@@ -305,9 +314,14 @@ def create_app(config: ServeConfig) -> Starlette:
         "modelCapabilities",
         "generationSettings",
         "contextUsage",
+        "lcm",
         "githubSkills",
         "toolBindings",
         "toolOperations",
+        "serviceCatalog",
+        "webOperations",
+        "mcpAccounts",
+        "mcpRoleGrants",
         "connections",
         "researchExtensions",
         "migration",
@@ -325,6 +339,7 @@ def create_app(config: ServeConfig) -> Starlette:
         "sourcePack",
     ]
     state.server_instance_id = secrets.token_hex(16)
+    state.lcm_secret = secrets.token_bytes(32)
     state.auth = Pairing()
     state.events = EventBus(state.server_instance_id)
     state.emit = state.events.emit

@@ -137,13 +137,14 @@ class ScopedReader(engine.Reader):
                 step.lenses,
                 action=step.method,
                 questions=[step.question] * len(step.lenses),
+                focus=step.focus,
             )
         if step.method == "compare" and step.using:
-            return await self.compare(run, [step.nodeId, *step.using], step.question)
+            return await self.compare(run, [step.nodeId, *step.using], step.question, focus=step.focus)
         if step.method == "reread":
-            return await self.reread(run, step.nodeId, step.using, focus=step.question)
+            return await self.reread(run, step.nodeId, step.using, focus=step.focus or step.question)
         return await self.act(
-            run, step.nodeId, step.method, question=step.question, mode="continue"
+            run, step.nodeId, step.method, question=step.question, focus=step.focus, mode="continue"
         )
 
 

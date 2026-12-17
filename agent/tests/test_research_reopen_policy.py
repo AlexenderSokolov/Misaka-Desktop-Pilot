@@ -756,3 +756,18 @@ async def test_missing_recovery_menu_requires_a_new_choice_on_a_later_turn(board
     result = await tool.execute("after-confirmation", args, None, None, ctx)
     assert result["details"]["resumed"] and result["details"]["run_id"] == rid
     ctx.submitCoreCommand.assert_awaited_once()
+
+
+async def test_revoked_study_cannot_be_resumed_taken_over_or_offered_for_recovery(board, tmp_path):
+    rid = pending(board, chat(tmp_path))
+    runs.set_state(board, rid, phase="withdrawn", status="revoked", final_artifact="")
+    with pytest.raises(ValueError, match="revoked"):
+        runs.resume(board, rid, driver_lock="driver:test")
+    assert runs.get(board, rid)["status"] == "revoked"
+    checked = await recovery.verify_takeover(board, rid)
+    assert not checked.ok and checked.state == "revoked"
+    assert await recovery.inspect_recoverable_runs(board, workspace=str(tmp_path)) == []
+    assert await recovery.inspect_recoverable_runs(board) == []
+    with pytest.raises(RuntimeError, match="revoked"):
+        await workflow.run(board, {}, None, run_id=rid, resume=True)
+    assert runs.get(board, rid)["status"] == "revoked"

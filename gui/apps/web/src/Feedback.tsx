@@ -21,6 +21,14 @@ type Draft = {
   warning: string
 }
 type Reply = { number?: number; state: 'open' | 'closed' | 'rejected' | 'unknown' | 'unrecorded' }
+export type FeedbackFields = {
+  kind: string
+  category: string
+  title: string
+  steps: string
+  actual: string
+  expected: string
+}
 const endpoint = (w: string) => '/workspaces/' + url(w) + '/feedback'
 function useIssues(w: string) {
   return useGet<{ items: Issue[]; repo: string }>(endpoint(w), !!w)
@@ -65,27 +73,42 @@ function localDraft(initial: string) {
     .join('')
   return { kind, category, title, steps: '', actual: text.slice(0, 2000), expected: '' }
 }
-export function Feedback({ w, close, initial = '' }: { w: string; close: () => void; initial?: string }) {
-  const lang = useLocale()
-  const t = (zh: string, en: string, ja: string) => (lang === 'ja' ? ja : lang === 'en' ? en : zh)
+export function Feedback({
+  w,
+  close,
+  initial = '',
+  initialFields,
+}: {
+  w: string
+  close: () => void
+  initial?: string
+  initialFields?: Partial<FeedbackFields>
+}) {
+  useLocale()
   const path = endpoint(w)
   const issues = useIssues(w)
   const accounts = useGitHub(w).data?.accounts || []
   const [account, choose] = useState('')
-  const [form, set] = useState(() => localDraft(initial))
+  const [form, set] = useState<FeedbackFields>(() => {
+    const local = localDraft(initial)
+    return {
+      kind: initialFields?.kind ?? local.kind,
+      category: initialFields?.category ?? local.category,
+      title: initialFields?.title ?? local.title,
+      steps: initialFields?.steps ?? local.steps,
+      actual: initialFields?.actual ?? local.actual,
+      expected: initialFields?.expected ?? local.expected,
+    }
+  })
   const [draft, show] = useState<Draft & { requestId: string; desktop: string; user: string }>()
   const [busy, wait] = useState(false),
     [problem, report] = useState('')
   const [uncertain, check] = useState(false)
-  const unknown = t(
+  const unknown = tr(
     '发布结果待核对。已保留原文，请先检查 GitHub，勿重复提交。',
-    'Submission unconfirmed. Your text is preserved. Check GitHub before resubmitting.',
-    '送信結果が不明です。入力は保持しました。再送前に GitHub を確認してください。',
   )
-  const rejected = t(
+  const rejected = tr(
     'GitHub 已拒绝这次提交。请检查权限、内容或用量限制，修改后重新预览。',
-    'GitHub rejected the submission. Check permissions, content or rate limits, then preview again.',
-    'GitHub に拒否されました。権限、内容、制限を確認後にもう一度プレビューしてください。',
   )
   const user = account || accounts[0] || ''
   async function run(action: string, number?: number) {
@@ -130,7 +153,7 @@ export function Feedback({ w, close, initial = '' }: { w: string; close: () => v
           }
         }
         if (res.number) {
-          report(t('已发布 #', 'Published #', '公開済み #') + res.number)
+          report(tr('已发布 #{number}').replace('{number}', String(res.number)))
           check(false)
           show(undefined)
           set({ ...form, title: '', actual: '', steps: '', expected: '' })
@@ -154,26 +177,13 @@ export function Feedback({ w, close, initial = '' }: { w: string; close: () => v
     <Dialog title={tr('反馈与建议')} close={close} wide>
       <div className="issue-form">
         <p>
-          {t('公开仓库', 'Public repository', '公開リポジトリ')} · {issues.data?.repo} ·{' '}
-          {t(
-            '查重只发预设分类。请勿填写私人材料或凭据。',
-            'Duplicate search sends only a preset category. Omit private material and credentials.',
-            '重複検索では分類のみ送信します。非公開の資料や認証情報は入力しないでください。',
-          )}
+          {tr('公开仓库')} · {issues.data?.repo} ·{' '}
+          {tr('查重只发预设分类。请勿填写私人材料或凭据。')}
         </p>
         {initial.trim() && (
           <p className="hint">
-            {t(
-              '已从输入框在本机起草，请核对并删去私人内容。预览并确认前不会上传正文。',
-              'Drafted locally from your input. Remove private information. Text is shared only after preview and confirmation.',
-              '入力から端末内で下書きを作成しました。個人情報を削除してください。確認前には本文を送信しません。',
-            )}
-            {initial.trim().length > 2000 &&
-              t(
-                '仅带入前 2,000 个字符。',
-                'Only the first 2,000 characters were included.',
-                '先頭の 2,000 文字のみ取り込みました。',
-              )}
+            {tr('已从输入框在本机起草，请核对并删去私人内容。预览并确认前不会上传正文。')}
+            {initial.trim().length > 2000 && tr('仅带入前 2,000 个字符。')}
           </p>
         )}
         <GitHubLogin w={w} />
@@ -208,22 +218,22 @@ export function Feedback({ w, close, initial = '' }: { w: string; close: () => v
                 onChange={(e) => set({ ...form, category: e.target.value })}
               >
                 {Object.entries({
-                  reading: '阅读',
-                  models: '模型',
-                  writing: '稿件',
-                  research: '研究',
-                  install: '安装',
-                  other: '工作台',
+                  reading: tr('阅读'),
+                  models: tr('模型'),
+                  writing: tr('稿件'),
+                  research: tr('研究'),
+                  install: tr('安装'),
+                  other: tr('工作台'),
                 }).map(([key, v]) => (
                   <option key={key} value={key}>
-                    {tr(v)}
+                    {v}
                   </option>
                 ))}
               </select>
             </div>
             {(['title', 'steps', 'actual', 'expected'] as const).map((k, i) => (
               <label key={k}>
-                {tr(['标题', '复现步骤', '实际表现', '预期效果'][i])}
+                {[tr('标题'), tr('复现步骤'), tr('实际表现'), tr('预期效果')][i]}
                 <textarea
                   rows={i ? 2 : 1}
                   maxLength={i ? 2000 : 160}
@@ -247,11 +257,8 @@ export function Feedback({ w, close, initial = '' }: { w: string; close: () => v
             <h3>{draft.public.title}</h3>
             <pre>{draft.public.body}</pre>
             <p>
-              {t('将公开发布到', 'Publish publicly to', '公開先')} {draft.repo}
-              {user
-                ? ' · @' + user
-                : ' · ' +
-                  t('请登录并重新预览', 'Sign in and preview again', 'ログインして再確認してください')}
+              {tr('将公开发布到')} {draft.repo}
+              {user ? ' · @' + user : ' · ' + tr('请登录并重新预览')}
             </p>
             <div className="foot">
               <button className="secondary" disabled={busy} onClick={() => show(undefined)}>
@@ -262,9 +269,7 @@ export function Feedback({ w, close, initial = '' }: { w: string; close: () => v
                 disabled={busy || (!uncertain && !accounts.includes(user)) || user !== draft.user}
                 onClick={() => run(uncertain ? 'receipt' : 'publish')}
               >
-                {uncertain
-                  ? t('只查提交回执', 'Check receipt only', '送信記録のみ確認')
-                  : tr('确认公开发布 Issue')}
+                {uncertain ? tr('只查提交回执') : tr('确认公开发布 Issue')}
               </button>
             </div>
           </section>
@@ -282,8 +287,8 @@ export function Feedback({ w, close, initial = '' }: { w: string; close: () => v
               {issue.number
                 ? '#' + issue.number
                 : issue.state === 'rejected'
-                  ? t('提交已拒绝', 'Rejected', '拒否')
-                  : t('发布结果未知', 'Unconfirmed', '結果不明')}{' '}
+                  ? tr('提交已拒绝')
+                  : tr('发布结果未知')}{' '}
               · {issue.title} · {issue.state}
             </summary>
             <small>

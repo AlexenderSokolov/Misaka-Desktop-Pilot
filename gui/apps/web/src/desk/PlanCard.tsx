@@ -32,8 +32,17 @@ import {
 
 const exampleQuestion = '凭这份材料能否说全县九成灾户领到了粮？'
 const exampleReaders = ['初读员', '复核员']
+const exampleTopic = '本县赈灾与救助'
+const demoModel = '演示'
+const coordinatorRole = '总管'
 
-export type PlanSeed = { mode?: 'standard' | 'deep'; members?: string[]; method?: MethodChoice }
+export type PlanSeed = {
+  mode?: 'standard' | 'deep'
+  members?: string[]
+  method?: MethodChoice
+  limit?: number
+  outputLanguage?: 'zh-CN' | 'en' | 'ja'
+}
 type Props = {
   derive?: DeskRun
   languageControl?: boolean
@@ -95,10 +104,13 @@ export function PlanCard({
     editing?.mode ?? (practice ? 'standard' : derive ? 'deep' : (seed?.mode ?? prefs?.mode ?? 'standard'))
   const [fields, change] = useCopy(key + 'fields', {
     outputLanguage:
-      editing?.outputLanguage ?? derive?.outputLanguage ?? ('zh-CN' as NonNullable<Plan['outputLanguage']>),
+      editing?.outputLanguage ??
+      derive?.outputLanguage ??
+      seed?.outputLanguage ??
+      ('zh-CN' as NonNullable<Plan['outputLanguage']>),
     question: initial || (practice ? exampleQuestion : ''),
     method: (editing?.method ?? (!practice ? seed?.method : null) ?? null) as MethodChoice | null,
-    limit: String(editing?.limit ?? prefs?.limit ?? ''),
+    limit: String(editing?.limit ?? seed?.limit ?? prefs?.limit ?? ''),
     mode: defaults as Plan['mode'],
     members:
       editing?.members ??
@@ -111,7 +123,7 @@ export function PlanCard({
     preference: editing?.independent,
     both: editing?.twoReaders ?? false,
     heterogeneous: editing?.differentModels ?? false,
-    topic: editing?.topic ?? (practice ? '本县赈灾与救助' : ''),
+    topic: editing?.topic ?? (practice ? exampleTopic : ''),
     chosen:
       editing?.chosen.map(({ noteId, noteVersion, part, value }) => ({ noteId, noteVersion, part, value })) ??
       ([] as Selection[]),
@@ -148,7 +160,7 @@ export function PlanCard({
     if (!copies.rows[key + 'fields']) copies.put(key + 'fields', fields)
   }, [key])
   const readers = practice ? exampleReaders : setup.sisters
-  const model = practice ? '演示' : setup.coordinatorModel
+  const model = practice ? demoModel : setup.coordinatorModel
   const other = practice ? [] : additional
   const materials = [{ sourceId: doc.id, ranges }, ...other]
   const count = materials.reduce((n, g) => n + size(g.ranges), 0)
@@ -201,17 +213,17 @@ export function PlanCard({
     return deep && index === members.length - 1 ? 'review' : ''
   }
   const memberModel = (m: string) =>
-    practice ? '演示' : prefs?.stageModels?.[stageOf(m)] || setup.sisterModels?.[m]
+    practice ? demoModel : prefs?.stageModels?.[stageOf(m)] || setup.sisterModels?.[m]
   const custom = !practice && setup.modelCapabilities
-  const roleKey = (s: string) => (s === '总管' ? 'last_order' : s)
+  const roleKey = (s: string) => (s === coordinatorRole ? 'last_order' : s)
   const roleSettings = Object.fromEntries(
-    ['总管', ...members].flatMap((name) => {
+    [coordinatorRole, ...members].flatMap((name) => {
       const key = roleKey(name)
       const options = fields.rolesGeneration?.[key]
       return options && Object.keys(options).length ? [[key, options]] : []
     }),
   )
-  const recipients = ['总管', ...members].map((name, index) => {
+  const recipients = [coordinatorRole, ...members].map((name, index) => {
     const ref = index === 0 ? model : (memberModel(name) ?? '')
     const id = ref.split('/', 1)[0]
     const provider = setup.providers.find((p) => p.id === id)
@@ -227,12 +239,13 @@ export function PlanCard({
     const settings = { ...source, ...roleSettings[key] }
     const conflict =
       !practice && prefs?.allowedLocalModel && ref !== prefs.allowedLocalModel
-        ? '本项目只允许指定的本机模型，请调整接收者。'
+        ? tr('本项目只允许指定的本机模型，请调整接收者。')
         : custom && ref
           ? generationIssue(caps, settings)
           : ''
     return {
       name,
+      label: index === 0 ? tr('总管') : name,
       ref,
       address: caps?.endpoint || provider?.baseUrl,
       issue: issue || conflict,
@@ -254,21 +267,21 @@ export function PlanCard({
   const validLimit = practice || (Number.isInteger(+limit) && +limit >= minimum && +limit <= 5000)
   function incomplete() {
     if (!practice && (prefs?.localOnly || materials.some((g) => blocked.includes(g.sourceId))))
-      return '项目或材料仅限本机阅读。请核对隐私设置或移出受限材料。'
+      return tr('项目或材料仅限本机阅读。请核对隐私设置或移出受限材料。')
     if (!practice && prefs?.limit && +limit > prefs.limit)
-      return '当前上限为 ' + prefs.limit + ' 次。请调低本次额度。'
-    if (other.length && !multi) return '当前服务仅支持一份材料，请确认后再继续。'
-    if (!question.trim()) return '请填写研究问题。'
-    if (!practice && question.trim().length < 2) return '请补充研究问题。'
-    if (question.length > 4000) return '请将研究问题缩短到 4000 字以内。'
-    if (!validPages) return '请核对授权页段。'
-    if (!chosen.every(exact)) return '请核对勾选的共读片段。'
-    if (!ready) return '请先连接模型。'
-    if (missing) return '请重新选择协作者。'
-    if (deep && members.length < 2) return '深度研究至少需要两名协作者。'
-    if (independent && !topic.trim()) return '请为独立初读填写中性主题。'
-    if (differentModels && sameModel) return '请为两位初读者选择不同模型。'
-    if (!validLimit) return '请填写 ' + minimum + '–5000 次的调用上限。'
+      return tr('当前上限为 {limit} 次。请调低本次额度。').replace('{limit}', String(prefs.limit))
+    if (other.length && !multi) return tr('当前服务仅支持一份材料，请确认后再继续。')
+    if (!question.trim()) return tr('请填写研究问题。')
+    if (!practice && question.trim().length < 2) return tr('请补充研究问题。')
+    if (question.length > 4000) return tr('请将研究问题缩短到 4000 字以内。')
+    if (!validPages) return tr('请核对授权页段。')
+    if (!chosen.every(exact)) return tr('请核对勾选的共读片段。')
+    if (!ready) return tr('请先连接模型。')
+    if (missing) return tr('请重新选择协作者。')
+    if (deep && members.length < 2) return tr('深度研究至少需要两名协作者。')
+    if (independent && !topic.trim()) return tr('请为独立初读填写中性主题。')
+    if (differentModels && sameModel) return tr('请为两位初读者选择不同模型。')
+    if (!validLimit) return tr('请填写 {minimum}–5000 次的调用上限。').replace('{minimum}', String(minimum))
   }
   const problem = incomplete()
   function changeRanges(next: PageRange[]) {
@@ -291,7 +304,7 @@ export function PlanCard({
         specialty: readers.length ? '证据评估与独立复核' : '材料核对与出处整理',
       })
       await refresh(paths.setup, ...(settingsPath ? [settingsPath] : []))
-      notice('已添加协作者，请勾选本次参与的成员。')
+      notice(tr('已添加协作者，请勾选本次参与的成员。'))
     } catch (e) {
       notice(deskError(e), true)
     } finally {
@@ -334,8 +347,12 @@ export function PlanCard({
   return (
     <fieldset className="desk-plan" disabled={actions.busy || adding}>
       <div className="desk-line desk-intro">
-        <h2>{editing ? '修改第 ' + (editing.planVersion ?? 1) + ' 版计划' : '拟定研究计划'}</h2>
-        <span className="desk-caption">先选材料和分工，再核对计划并批准。</span>
+        <h2>
+          {editing
+            ? tr('修改第 {version} 版计划').replace('{version}', String(editing.planVersion ?? 1))
+            : tr('拟定研究计划')}
+        </h2>
+        <span className="desk-caption">{tr('先选材料和分工，再核对计划并批准。')}</span>
       </div>
       <label className="desk-field">
         {tr('研究问题')}
@@ -343,14 +360,17 @@ export function PlanCard({
           rows={Math.min(6, Math.max(2, question.split('\n').length))}
           maxLength={4000}
           aria-label={tr('研究问题')}
-          placeholder="你想用这份材料核对什么？"
+          placeholder={tr('你想用这份材料核对什么？')}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
         />
       </label>
       {derive && (
         <p className="desk-caption">
-          从研究 {derive.id} 派生。请重新核对材料和预算，旧稿、私注和批准均不自动转交。
+          {tr('从研究 {id} 派生。请重新核对材料和预算，旧稿、私注和批准均不自动转交。').replace(
+            '{id}',
+            derive.id,
+          )}
         </p>
       )}
       {languageControl && !practice && (
@@ -361,37 +381,53 @@ export function PlanCard({
             value={fields.outputLanguage ?? 'zh-CN'}
             onChange={(e) => update('outputLanguage')(e.target.value as NonNullable<Plan['outputLanguage']>)}
           >
-            <option value="zh-CN">简体中文</option>
-            <option value="ja">日本語</option>
-            <option value="en">English</option>
+            <option value="zh-CN">{tr('简体中文')}</option>
+            <option value="ja">{tr('日本語')}</option>
+            <option value="en">{tr('English')}</option>
           </select>
         </label>
       )}
-      {question.length > 4000 && <p className="desk-caution">请将研究问题缩短到 4000 字以内。</p>}
-      {practice && <p className="desk-caption">离线演示按县志样题返回固定结果。更改题目不会调用模型。</p>}
+      {question.length > 4000 && <p className="desk-caution">{tr('请将研究问题缩短到 4000 字以内。')}</p>}
+      {practice && (
+        <p className="desk-caption">{tr('离线演示按县志样题返回固定结果。更改题目不会调用模型。')}</p>
+      )}
       <section className="desk-rule">
         <div className="desk-line">
-          <h3>{other.length ? '材料 1 · ' + doc.name : '允许查阅范围'}</h3>
+          <h3>
+            {other.length
+              ? tr('材料 {number} · {name}')
+                  .replace('{number}', '1')
+                  .replace('{name}', doc.name)
+              : tr('允许查阅范围')}
+          </h3>
           <div className="grow" />
           <button
             className="text-btn"
             disabled={doc.pages > 500}
             onClick={() => changeRanges([{ first: 1, last: doc.pages }])}
           >
-            全本 · {doc.pages} {tr('页')}
+            {tr('全本 · {count} 页').replace('{count}', String(doc.pages))}
           </button>
         </div>
-        <p className="desk-caption">按文件页序填写。先缩小结束页，再添加不连续页段。间隔页不交给研究组。</p>
+        <p className="desk-caption">
+          {tr('按文件页序填写。先缩小结束页，再添加不连续页段。间隔页不交给研究组。')}
+        </p>
         {ranges.map((r, i) => (
           <div className="desk-line desk-range" key={i}>
-            {ranges.length > 1 && <span className="desk-caption">第 {i + 1} 段</span>}
+            {ranges.length > 1 && (
+              <span className="desk-caption">{tr('授权范围 {index}').replace('{index}', String(i + 1))}</span>
+            )}
             <label>
               {tr('起始页')}
               <input
                 type="number"
                 min={1}
                 max={doc.pages}
-                aria-label={i ? '第 ' + (i + 1) + ' 段起始页' : '起始页'}
+                aria-label={
+                  i
+                    ? tr('第 {index} 段起始页').replace('{index}', String(i + 1))
+                    : tr('起始页')
+                }
                 value={r.first || ''}
                 onChange={(e) => changeRange(i, { first: Number(e.target.value) })}
               />
@@ -402,7 +438,11 @@ export function PlanCard({
                 type="number"
                 min={1}
                 max={doc.pages}
-                aria-label={i ? '第 ' + (i + 1) + ' 段结束页' : '结束页'}
+                aria-label={
+                  i
+                    ? tr('第 {index} 段结束页').replace('{index}', String(i + 1))
+                    : tr('结束页')
+                }
                 value={r.last || ''}
                 onChange={(e) => changeRange(i, { last: Number(e.target.value) })}
               />
@@ -410,7 +450,7 @@ export function PlanCard({
             {ranges.length > 1 && (
               <button
                 className="text-btn"
-                aria-label={'移除第 ' + (i + 1) + ' 段'}
+                aria-label={tr('移除第 {index} 段').replace('{index}', String(i + 1))}
                 onClick={() => changeRanges(ranges.filter((_, j) => j !== i))}
               >
                 {tr('移除')}
@@ -432,21 +472,22 @@ export function PlanCard({
           <div className={validPages ? 'desk-caption' : 'desk-caution'} aria-live="polite">
             {validPages ? (
               <>
-                共 {count} 页 · {other.length ? '授权范围合计' : '首次选入　'}
+                {tr('共 {count} 页').replace('{count}', String(count))} ·{' '}
+                {other.length ? tr('授权范围合计') : tr('首次选入') + '　'}
                 <strong>{!other.length && excerpt(ranges)}</strong>
               </>
             ) : count > 500 ? (
-              '单次研究最多查阅 500 页。'
+              tr('单次研究最多查阅 500 页。')
             ) : (
-              '请按页序填写，页段不可重叠或超出材料。'
+              tr('请按页序填写，页段不可重叠或超出材料。')
             )}
           </div>
         </div>
-        {doc.needsOcr && <p className="desk-caution">有些页可能没有文字层。请先核对可读范围。</p>}
+        {doc.needsOcr && <p className="desk-caution">{tr('有些页可能没有文字层。请先核对可读范围。')}</p>}
         {truncated && full && (
           <label className="desk-check">
             <input type="checkbox" checked={whole} onChange={(e) => setWhole(e.target.checked)} />
-            需要对整份材料作出判断
+            {tr('需要对整份材料作出判断')}
           </label>
         )}
       </section>
@@ -477,34 +518,39 @@ export function PlanCard({
         <div className="desk-line">
           <h3>
             <LockKeyhole />
-            相关共读
+            {tr('相关共读')}
           </h3>
-          <span className="desk-caption">仅你可见 · 已选 {chosen.length} 项</span>
+          <span className="desk-caption">
+            {tr('仅你可见 · 已选 {count} 项').replace('{count}', String(chosen.length))}
+          </span>
         </div>
         <p className="desk-caption">
-          默认不附私注。总管和普通成员会收到你勾选的文字和出处。独立初读者看不到这些线索。
+          {tr('默认不附私注。总管和普通成员会收到你勾选的文字和出处。独立初读者看不到这些线索。')}
         </p>
         {notes
           .filter((n) => n.required && n.required.length > 1 && !granted(n))
           .map((n) => (
             <p className="desk-caption" key={n.id}>
-              重读笔记「第 {n.runVersion} 版」需要完整来源，当前不能勾选。
-              {n.required?.map((g) => (g.name ?? '材料') + ' ' + pageList(g.ranges)).join('、')}
+              {tr('重读笔记「第 {version} 版」需要完整来源，当前不能勾选。').replace(
+                '{version}',
+                String(n.runVersion),
+              )}{' '}
+              {n.required?.map((g) => (g.name ?? tr('材料')) + ' ' + pageList(g.ranges)).join(tr('、'))}
             </p>
           ))}
         {chosen.some((s) => !selectedNote(s)) && (
           <p className="desk-caution">
-            已选私注的版本或授权范围发生变化。
+            {tr('已选私注的版本或授权范围发生变化。')}
             <button className="secondary" onClick={() => setChosen(chosen.filter((s) => selectedNote(s)))}>
-              移出失效的选择
+              {tr('移出失效的选择')}
             </button>
           </p>
         )}
         {available.length === 0 && (
           <p className="desk-caption">
             {notes.length
-              ? '所选范围内没有私注。可直接在上方写中性问题，不附其他页的出处。'
-              : '还没有相关私注，可以直接生成计划。'}
+              ? tr('所选范围内没有私注。可直接在上方写中性问题，不附其他页的出处。')
+              : tr('还没有相关私注，可以直接生成计划。')}
           </p>
         )}
         {available.map((n) => (
@@ -512,8 +558,10 @@ export function PlanCard({
             <button className="text-btn" onClick={() => read(n.page, n.sourceId)}>
               <BookOpenCheck />
               {other.length > 0 &&
-                '材料 ' + (materials.findIndex((g) => g.sourceId === n.sourceId) + 1) + ' · '}
-              第 {n.page} 页 · 私注第 {n.version} 版
+                tr('材料') + ' ' + (materials.findIndex((g) => g.sourceId === n.sourceId) + 1) + ' · '}
+              {tr('第 {page} 页 · 私注第 {version} 版')
+                .replace('{page}', String(n.page))
+                .replace('{version}', String(n.version))}
               {n.sourceVersion && (
                 <small title={n.sourceVersion}>
                   {tr('来源版')} {n.sourceVersion.slice(0, 8)}
@@ -523,14 +571,22 @@ export function PlanCard({
             {(['question', 'text'] as const).map((part) => {
               if (!n[part]) return null
               const item = chosen.find((s) => s.noteId === n.id && s.part === part)
-              const name = part === 'question' ? '问题' : '批注'
-              const page = ' · 第 ' + n.page + ' 页'
+              const name = part === 'question' ? tr('私注问题') : tr('批注')
+              const page = tr(' · 第 {page} 页').replace('{page}', String(n.page))
+              const submitLabel =
+                part === 'question'
+                  ? tr('提交问题{page}').replace('{page}', page)
+                  : tr('提交批注{page}').replace('{page}', page)
+              const excerptLabel =
+                part === 'question'
+                  ? tr('提交的问题片段{page}').replace('{page}', page)
+                  : tr('提交的批注片段{page}').replace('{page}', page)
               return (
                 <div key={part}>
                   <label className="desk-check">
                     <input
                       type="checkbox"
-                      aria-label={'提交' + name + page}
+                      aria-label={submitLabel}
                       checked={!!item}
                       disabled={!item && chosen.length >= 12}
                       onChange={() =>
@@ -548,7 +604,7 @@ export function PlanCard({
                   {item && (
                     <>
                       <textarea
-                        aria-label={'提交的' + name + '片段' + page}
+                        aria-label={excerptLabel}
                         rows={2}
                         value={item.value}
                         aria-invalid={!exact(item)}
@@ -558,10 +614,10 @@ export function PlanCard({
                       />
                       <p className={exact(item) ? 'desk-caption' : 'desk-caution'}>
                         {exact(item)
-                          ? '可以删去前后文字，只提交其中一段。'
+                          ? tr('可以删去前后文字，只提交其中一段。')
                           : item.noteVersion !== n.version
-                            ? '私注已有新版，请取消勾选并重新核对。'
-                            : '请保留原文中连续的 1–4000 字，不能改写或留空。'}
+                            ? tr('私注已有新版，请取消勾选并重新核对。')
+                            : tr('请保留原文中连续的 1–4000 字，不能改写或留空。')}
                       </p>
                     </>
                   )}
@@ -570,10 +626,10 @@ export function PlanCard({
             })}
           </div>
         ))}
-        {chosen.length === 12 && <p className="desk-caption">每次最多提交 12 项。</p>}
+        {chosen.length === 12 && <p className="desk-caption">{tr('每次最多提交 12 项。')}</p>}
         {chosen.some((s) => !selectedNote(s)) && (
           <button className="secondary" onClick={() => setChosen([])}>
-            私注来源已变更，清空选择
+            {tr('私注来源已变更，清空选择')}
           </button>
         )}
       </section>
@@ -595,14 +651,16 @@ export function PlanCard({
         </div>
         <p className="desk-caption">
           {deep
-            ? '深度研究至少需要两名协作者。'
+            ? tr('深度研究至少需要两名协作者。')
             : !members.length
-              ? '仅总管参与，适合核对一个明确的问题。'
-              : '由总管整理所选成员的初读结果。'}
-          {truncated && '分工取证先读首批 4 页和交接出处。若要判断整体，可安排独立初读。'}
+              ? tr('仅总管参与，适合核对一个明确的问题。')
+              : tr('由总管整理所选成员的初读结果。')}
+          {truncated && tr('分工取证先读首批 4 页和交接出处。若要判断整体，可安排独立初读。')}
         </p>
         <details open={deep}>
-          <summary>协作者与独立初读 · 已选 {members.length} 人</summary>
+          <summary>
+            {tr('协作者与独立初读 · 已选 {count} 人').replace('{count}', String(members.length))}
+          </summary>
           {readers.map((m) => (
             <label key={m} className="desk-check">
               <input
@@ -613,10 +671,10 @@ export function PlanCard({
                   setMembers(e.target.checked ? [...members, m] : members.filter((v) => v !== m))
                 }
               />
-              {m} · {memberModel(m) || '模型未确认'}
+              {m} · {practice ? tr('演示') : memberModel(m) || tr('模型未确认')}
             </label>
           ))}
-          {members.length === 3 && <p className="desk-caption">每次最多选择 3 名协作者。</p>}
+          {members.length === 3 && <p className="desk-caption">{tr('每次最多选择 3 名协作者。')}</p>}
           {!readers.length && (
             <p className="desk-caption">{tr('没有可用的协作者，精简研究仍可由总管独自完成。')}</p>
           )}
@@ -626,7 +684,7 @@ export function PlanCard({
               {tr('添加协作者')}
             </button>
           )}
-          {missing && <p className="desk-caution">成员或模型已经变化，请重新选择。</p>}
+          {missing && <p className="desk-caution">{tr('成员或模型已经变化，请重新选择。')}</p>}
           <label className="desk-check">
             <input
               type="checkbox"
@@ -636,14 +694,14 @@ export function PlanCard({
               onChange={(e) => setPreference(e.target.checked)}
             />
             {tr('独立初读')}
-            {members.length ? ' · ' + members[0] : ' · 先选择一名协作者'}
+            {members.length ? ' · ' + members[0] : tr(' · 先选择一名协作者')}
           </label>
           {independent && (
             <>
               {pairAvailable && (
                 <label className="desk-check">
                   <input type="checkbox" checked={twoReaders} onChange={(e) => setBoth(e.target.checked)} />
-                  也让 {members[1]} 单独初读，两份记录先封存再对照
+                  {tr('也让 {member} 单独初读，两份记录先封存再对照').replace('{member}', members[1])}
                 </label>
               )}
               {twoReaders && !practice && (
@@ -653,13 +711,13 @@ export function PlanCard({
                     checked={differentModels}
                     onChange={(e) => setHeterogeneous(e.target.checked)}
                   />
-                  要求两位初读者使用不同模型
+                  {tr('要求两位初读者使用不同模型')}
                 </label>
               )}
               {sameModel && !practice && (
                 <p className={differentModels ? 'desk-caution' : 'desk-caption'}>
-                  两位初读者使用相同模型。
-                  {differentModels ? '请先更换成员或模型。' : '输入分开，误判可能相关。'}
+                  {tr('两位初读者使用相同模型。')}
+                  {differentModels ? tr('请先更换成员或模型。') : tr('输入分开，误判可能相关。')}
                 </p>
               )}
               <label className="desk-field">
@@ -668,15 +726,15 @@ export function PlanCard({
                   value={topic}
                   maxLength={1000}
                   onChange={(e) => setTopic(e.target.value)}
-                  placeholder="不含预设判断或私注"
+                  placeholder={tr('不含预设判断或私注')}
                 />
               </label>
               <p className="desk-caption">
                 {practice
-                  ? '演示只展示分工，不会实际请求模型选页。'
-                  : '成员先看中性主题与授权目录，各自最多选 32 页再初读。原题、私注和他人初稿暂不提供。'}
-                {!full && '只能在授权页内判断。'}
-                {!practice && memberModel(members[0]) === model && '同一模型，分开初读，误判可能相关。'}
+                  ? tr('演示只展示分工，不会实际请求模型选页。')
+                  : tr('成员先看中性主题与授权目录，各自最多选 32 页再初读。原题、私注和他人初稿暂不提供。')}
+                {!full && tr('只能在授权页内判断。')}
+                {!practice && memberModel(members[0]) === model && tr('同一模型，分开初读，误判可能相关。')}
               </p>
             </>
           )}
@@ -689,7 +747,7 @@ export function PlanCard({
         <h3>{tr('接收人及用量')}</h3>
         {custom && model && (
           <details className="model-limits">
-            <summary>本次研究的上下文窗口和推理强度</summary>
+            <summary>{tr('本次研究的上下文窗口和推理强度')}</summary>
             <GenerationFields
               caps={custom[model]}
               value={fields.generationSettings}
@@ -697,35 +755,43 @@ export function PlanCard({
               onChange={update('generationSettings')}
             />
             <p className="desk-caption">
-              本次调整优先于项目与成员偏好。异模型有不同上限，可为下方成员单独调整。推理和正文可能共用输出额度。
+              {tr(
+                '本次调整优先于项目与成员偏好。异模型有不同上限，可为下方成员单独调整。推理和正文可能共用输出额度。',
+              )}
             </p>
           </details>
         )}
-        {recipients.map(({ name, ref, address, issue, source, settings: spec }, i) => (
+        {recipients.map(({ name, label, ref, address, issue, source, settings: spec }, i) => (
           <div key={name}>
             <p>
-              {name} · {modelLabel(setup, ref) || '未连接模型'}
-              {i > 0 &&
-                (i <= coldCount
-                  ? ' · 独立初读'
-                  : deep && i === members.length
-                    ? ' · 批判复核'
-                    : ' · 分工取证')}
+              {label} · {practice && i === 0 ? tr('演示') : modelLabel(setup, ref) || tr('未连接模型')}
+              {i > 0 && (
+                <>
+                  {' '}
+                  {i <= coldCount
+                    ? tr('· 独立初读')
+                    : deep && i === members.length
+                      ? tr('· 批判复核')
+                      : tr('· 分工取证')}
+                </>
+              )}
             </p>
             {!practice && ref && (
-              <p className="desk-caption">{address ? '服务地址　' + address : '服务地址未提供'}</p>
+              <p className="desk-caption">
+                {address ? tr('服务地址 {address}').replace('{address}', address) : tr('服务地址未提供')}
+              </p>
             )}
             {custom && ref && (
               <details className="model-limits">
                 <summary>
-                  {name} · {profileText(spec)}
+                  {label} · {profileText(spec)}
                   {custom[ref]?.researchDefault === 'low' &&
                     (!spec.reasoning || spec.reasoning === 'auto') &&
-                    '（低）'}
+                    tr('（低）')}
                 </summary>
                 <GenerationFields
                   caps={custom[ref]}
-                  label={name + ' '}
+                  label={label + ' '}
                   value={fields.rolesGeneration?.[roleKey(name)]}
                   inherited={source}
                   onChange={(setting) =>
@@ -740,29 +806,36 @@ export function PlanCard({
         {validPages && (
           <p className="desk-caption">
             {materials
-              .map(
-                (g, i) =>
-                  '材料 ' +
-                  (i + 1) +
-                  ' · ' +
-                  (i === 0 ? doc.name : documents.find((d) => d.id === g.sourceId)?.name) +
-                  ' · 允许查阅 ' +
-                  pageList(g.ranges),
+              .map((g, i) =>
+                tr('材料 {number} · {name} · 允许查阅 {pages}')
+                  .replace('{number}', String(i + 1))
+                  .replace(
+                    '{name}',
+                    i === 0 ? doc.name : (documents.find((d) => d.id === g.sourceId)?.name ?? ''),
+                  )
+                  .replace('{pages}', pageList(g.ranges)),
               )
               .join(' / ')}
-            {!other.length && ' · 首次选入 ' + excerpt(ranges)}
-            。总管可收到所有授权页的文字或选段。交稿后可查正文、出处和未决问题。
+            {!other.length && ' · ' + tr('首次选入') + ' ' + excerpt(ranges)}
+            {tr('。总管可收到所有授权页的文字或选段。交稿后可查正文、出处和未决问题。')}
           </p>
         )}
         {chosen.filter(exact).map((s) => (
           <p className="desk-quote" key={s.noteId + s.part}>
-            交给总管{members.length > (twoReaders ? 2 : Number(independent)) && '及普通成员'} · 第{' '}
-            {selectedNote(s)!.page} 页 · 私注第 {selectedNote(s)!.version} 版 ·{' '}
-            {s.part === 'text' ? '批注' : '问题'}　{s.value}
+            {tr('交给总管{members} · 第 {page} 页 · 私注第 {version} 版 · {part}')
+              .replace(
+                '{members}',
+                members.length > (twoReaders ? 2 : Number(independent)) ? tr('及普通成员') : '',
+              )
+              .replace('{page}', String(selectedNote(s)!.page))
+              .replace('{version}', String(selectedNote(s)!.version))
+              .replace('{part}', s.part === 'text' ? tr('批注') : tr('私注问题'))}
+            {' '}
+            {s.value}
           </p>
         ))}
         {practice ? (
-          <p className="desk-caption">固定演示 · 0 次模型调用</p>
+          <p className="desk-caption">{tr('固定演示 · 0 次模型调用')}</p>
         ) : ready ? (
           <>
             <label className="desk-field">
@@ -773,13 +846,14 @@ export function PlanCard({
                 max={5000}
                 step={1}
                 value={limit}
-                placeholder={minimum + '–5000 次，必填'}
+                placeholder={tr('{minimum}–5000 次，必填').replace('{minimum}', String(minimum))}
                 onChange={(e) => setLimit(e.target.value)}
               />
             </label>
             <p className={limit && !validLimit ? 'desk-caution' : 'desk-caption'}>
-              本次至少需要 {minimum} 次调用。{coldCount > 0 && '其中 ' + coldCount + ' 次用于独立选页。'}
-              批准后，所列模型可接收授权内容，所有成员共用上限。实际费用取决于服务商。
+              {tr('本次至少需要 {minimum} 次调用。').replace('{minimum}', String(minimum))}
+              {coldCount > 0 && tr('其中 {count} 次用于独立选页。').replace('{count}', String(coldCount))}
+              {tr('批准后，所列模型可接收授权内容，所有成员共用上限。实际费用取决于服务商。')}
             </p>
             {allowControl &&
               members.length > coldCount + Number(deep) &&
@@ -790,11 +864,11 @@ export function PlanCard({
                     checked={fields.allowSupplement}
                     onChange={(e) => update('allowSupplement')(e.target.checked)}
                   />
-                  允许取证成员在预算内追加一次定向补证，保留交稿所需额度。
+                  {tr('允许取证成员在预算内追加一次定向补证，保留交稿所需额度。')}
                 </label>
               )}
             <button className="text-btn" onClick={() => setLimit(String(minimum))}>
-              填写最低上限 · {minimum} 次
+              {tr('填写最低上限 · {minimum} 次').replace('{minimum}', String(minimum))}
             </button>
           </>
         ) : (
@@ -805,34 +879,35 @@ export function PlanCard({
       </section>
       {editing && (
         <div className="desk-caution">
-          保存后旧计划失效，新版本需重新批准。
+          {tr('保存后旧计划失效，新版本需重新批准。')}
           {[
-            question !== editing.question && '研究问题',
+            question !== editing.question && tr('研究问题'),
             JSON.stringify(materials) !==
               JSON.stringify(grants(editing).map((g) => ({ sourceId: g.sourceId, ranges: g.ranges }))) &&
-              '材料及页段',
+              tr('材料及页段'),
             custom &&
               (JSON.stringify(fields.generationSettings) !== JSON.stringify(editing.generationSettings) ||
                 JSON.stringify(roleSettings) !== JSON.stringify(editing.rolesGeneration)) &&
-              '窗口或推理设置',
-            editing.limit !== +limit && !practice && '调用上限',
+              tr('窗口或推理设置'),
+            editing.limit !== +limit && !practice && tr('调用上限'),
             (editing.model !== model ||
               editing.mode !== mode ||
               editing.independent !== independent ||
               JSON.stringify(editing.members) !== JSON.stringify(members)) &&
-              '模型或分工',
+              tr('模型或分工'),
             JSON.stringify(editing.chosen.map((v) => v.value)) !==
-              JSON.stringify(chosen.map((v) => v.value)) && '共读交接',
-            (editing.method?.id !== method?.id || editing.method?.version !== method?.version) && '研究方法',
+              JSON.stringify(chosen.map((v) => v.value)) && tr('共读交接'),
+            (editing.method?.id !== method?.id || editing.method?.version !== method?.version) &&
+              tr('研究方法'),
           ]
             .filter(Boolean)
-            .join('、') || '请核对本次计划'}
-          。
+            .join(tr('、')) || tr('请核对本次计划')}
+          {tr('。')}
         </div>
       )}
       <div className="desk-line desk-actions">
         <span className="desk-caption" role="status">
-          {problem ?? '在本机生成计划，不调用模型。'}
+          {problem ?? tr('在本机生成计划，不调用模型。')}
         </span>
         <button className="primary" disabled={!!problem} onClick={plan}>
           {tr('生成计划')}

@@ -132,7 +132,7 @@ class Ledger:
                 operation = db.execute("SELECT * FROM session_operations WHERE id=?", (request_id,)).fetchone()
                 if not operation:
                     return None
-                if digest:
+                if digest and digest != operation["digest"]:
                     raise HTTPException(409, "请求编号已用于其他操作。")
                 return json.loads(operation["result"]) if operation["result"] else {
                     "requestId": request_id, "status": "unknown"}
@@ -140,6 +140,42 @@ class Ledger:
             raise HTTPException(409, "请求编号已用于其他操作，请核对原回执。")
         return {"requestId": request_id, "sessionId": row["sid"], "status": row["status"] or "accepted",
                 **({"error": row["error"]} if row["error"] else {})}
+
+    def operation_receipt(self, request_id, digest=None):
+        with self.db() as db:
+            row = db.execute(
+                "SELECT digest,result FROM session_operations WHERE id=?", (request_id,)
+            ).fetchone()
+        if row is None:
+            return None
+        if digest is not None and row["digest"] != digest:
+            raise HTTPException(409, "请求编号已用于其他操作，请核对原回执。")
+        return json.loads(row["result"]) if row["result"] else {
+            "requestId": request_id, "status": "unknown"
+        }
+
+    def begin_operation(self, request_id, digest):
+        """Admit one operation once; a concurrent identical submission stays unknown."""
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT digest,result FROM session_operations WHERE id=?", (request_id,)
+            ).fetchone()
+            if row is not None:
+                if row["digest"] != digest:
+                    raise HTTPException(409, "请求编号已用于其他操作，请核对原回执。")
+                return json.loads(row["result"]) if row["result"] else {
+                    "requestId": request_id, "status": "unknown"
+                }
+            db.execute("INSERT INTO session_operations VALUES(?,?,NULL)", (request_id, digest))
+        return None
+
+    def finish_operation(self, request_id, result):
+        with self.db() as db:
+            db.execute(
+                "UPDATE session_operations SET result=? WHERE id=? AND result IS NULL",
+                (json.dumps(result, ensure_ascii=False), request_id),
+            )
 
     def record(self, sid, command, refusal=""):
         with self.db() as db:
@@ -156,6 +192,26 @@ class Ledger:
             else:
                 db.execute("UPDATE sessions SET revision=revision+1,updatedAt=?,error='' WHERE id=?", (now(), sid))
             return True
+
+    def complete_action(self, request_id, digest, result):
+        """Record a side-effect-free action receipt without replaying client work."""
+        with self.db() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM requests WHERE id=?", (request_id,)).fetchone():
+                raise HTTPException(409, "请求编号已用于其他操作。")
+            row = db.execute(
+                "SELECT digest,result FROM session_operations WHERE id=?", (request_id,)
+            ).fetchone()
+            if row:
+                if row["digest"] != digest:
+                    raise HTTPException(409, "请求编号已用于其他操作。")
+                return False, json.loads(row["result"]) if row["result"] else {
+                    "requestId": request_id, "status": "unknown"}
+            db.execute(
+                "INSERT INTO session_operations VALUES(?,?,?)",
+                (request_id, digest, json.dumps(result, ensure_ascii=False)),
+            )
+            return True, result
 
     def advance(self, sid, *, stamp=None):
         with self.db() as db:

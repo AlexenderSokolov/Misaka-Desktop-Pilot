@@ -3,9 +3,10 @@
 @import './workbench.css';
 :root {
   color-scheme: dark;
-  font-family:
-    'Geist Variable', 'Noto Sans SC Variable', 'Segoe UI Variable Text', 'PingFang SC', 'Microsoft YaHei UI',
-    sans-serif;
+  --font-sans:
+    'Geist Variable', 'Noto Sans SC Variable', 'Noto Sans JP Variable', 'Segoe UI Variable Text',
+    'PingFang SC', 'Microsoft YaHei UI', sans-serif;
+  font-family: var(--font-sans);
   font-weight: 425;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -23,6 +24,11 @@
   color: var(--text-main);
   background: var(--surface-0);
   -webkit-font-smoothing: antialiased;
+}
+html[lang='ja'] {
+  --font-sans:
+    'Geist Variable', 'Noto Sans JP Variable', 'Noto Sans SC Variable', 'Segoe UI Variable Text',
+    'Yu Gothic UI', 'Meiryo', sans-serif;
 }
 html[data-theme='dark'] {
   --sidebar: #141518;

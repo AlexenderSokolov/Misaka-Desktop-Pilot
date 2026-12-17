@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { api, cache, type Setup, stepIssue, stepGateway, stepProvider } from './api'
 import { SettingsCenter, workspaceSetup, useWorkspacePreferences } from './SettingsCenter'
 import { isSend } from './Composer'
+import { chooseLanguage } from './locale'
 
 const setup: Setup = {
   configured: false,
@@ -55,9 +56,10 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   cache.clear()
+  localStorage.clear()
   vi.restoreAllMocks()
 })
-function open() {
+function open(onMarketplace = vi.fn()) {
   render(
     <QueryClientProvider client={cache}>
       <SettingsCenter
@@ -65,7 +67,7 @@ function open() {
         capable
         workspaceId="a"
         projectName="测试"
-        onMarketplace={vi.fn()}
+        onMarketplace={onMarketplace}
         onAppearance={vi.fn()}
         onConnected={vi.fn()}
         onTutorial={vi.fn()}
@@ -74,6 +76,7 @@ function open() {
       />
     </QueryClientProvider>,
   )
+  return onMarketplace
 }
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 it('saves the selected project restriction with its own revision, without a provider call', async () => {
@@ -131,6 +134,37 @@ it('applies the reading preferences and protects IME composition with modifier-b
   expect(isSend('Enter', true, false, 229, true)).toBe(false)
 })
 
+it('keeps legacy context settings available when the service has no LCM capability', () => {
+  render(
+    <QueryClientProvider client={cache}>
+      <SettingsCenter
+        setup={setup}
+        capable
+        lcm={false}
+        firstSection="lcm"
+        workspaceId="a"
+        projectName="测试"
+        onMarketplace={vi.fn()}
+        onAppearance={vi.fn()}
+        onConnected={vi.fn()}
+        onTutorial={vi.fn()}
+        notice={vi.fn()}
+        close={vi.fn()}
+      />
+    </QueryClientProvider>,
+  )
+  expect(screen.getByText(/当前服务未提供 LCM 能力/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '上下文与记忆' }))
+  expect(screen.getByLabelText('术语与约定')).toBeTruthy()
+})
+
+it('opens the skills operation catalog directly from plugin settings', async () => {
+  const market = open()
+  fireEvent.change(screen.getByLabelText('搜索设置'), { target: { value: '插件' } })
+  click('技能操作目录')
+  expect(market).toHaveBeenCalledWith('skills')
+})
+
 it('projects capability-specific choices and sends explicit settings without copying credentials', async () => {
   const caps = {
     contextWindow: 65536,
@@ -182,3 +216,90 @@ it('projects capability-specific choices and sends explicit settings without cop
     ),
   )
 })
+
+it.each([
+  ['en', 'Models & providers', 'Data & maintenance', 'Desktop backups include built-in projects'],
+  ['ja', 'モデルとサービス', 'データと保守', 'デスクトップのバックアップには内蔵プロジェクト'],
+] as const)('renders settings navigation and maintenance guidance in %s', (language, model, data, hint) => {
+  chooseLanguage(language)
+  open()
+  expect(screen.getByRole('heading', { name: model })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: data }))
+  expect(screen.getByText(new RegExp(hint))).toBeTruthy()
+})
+
+it.each([
+  [
+    'zh-CN',
+    '外观与快捷键',
+    '主题与界面字号',
+    '对话发送键',
+    'Enter 发送',
+    'Shift + Enter 换行 · Ctrl / ⌘ + K 搜索 · Esc 关闭窗口',
+  ],
+  [
+    'en',
+    'Appearance & shortcuts',
+    'Theme and interface text size',
+    'Chat send key',
+    'Send with Enter',
+    'Shift + Enter for a new line · Ctrl / ⌘ + K to search · Esc to close the window',
+  ],
+  [
+    'ja',
+    '外観とショートカット',
+    'テーマと画面の文字サイズ',
+    '会話の送信キー',
+    'Enter で送信',
+    'Shift + Enter で改行 · Ctrl / ⌘ + K で検索 · Esc でウィンドウを閉じる',
+  ],
+] as const)(
+  'renders appearance and shortcut settings in %s',
+  (language, appearance, theme, sendKey, enter, shortcutHint) => {
+    chooseLanguage(language)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: appearance }))
+    expect(screen.getByRole('button', { name: theme })).toBeTruthy()
+    expect(screen.getByLabelText(sendKey)).toBeTruthy()
+    expect(screen.getByRole('option', { name: enter })).toBeTruthy()
+    expect(screen.getByText(shortcutHint)).toBeTruthy()
+  },
+)
+
+it.each([
+  [
+    'zh-CN',
+    '研究偏好',
+    '新研究默认方式',
+    '材料与隐私',
+    '仅在本机阅读',
+    '模型调用前仍需按材料授权',
+  ],
+  [
+    'en',
+    'Research',
+    'Default mode for new studies',
+    'Materials & privacy',
+    'Read on this device only',
+    'Authorize materials before model calls',
+  ],
+  [
+    'ja',
+    '調査設定',
+    '新しい調査の既定モード',
+    '資料とプライバシー',
+    'この端末でのみ閲覧',
+    'モデル呼び出し前に資料を許可してください',
+  ],
+] as const)(
+  'renders research and privacy preferences in %s',
+  (language, research, mode, privacy, localOnly, status) => {
+    chooseLanguage(language)
+    open()
+    fireEvent.click(screen.getByRole('button', { name: research }))
+    expect(screen.getByLabelText(mode)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: privacy }))
+    expect(screen.getByLabelText(localOnly)).toBeTruthy()
+    expect(screen.getByText(new RegExp(status))).toBeTruthy()
+  },
+)

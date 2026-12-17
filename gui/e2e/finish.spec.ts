@@ -15,10 +15,13 @@ function ratio(a: string, b: string) {
   return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)
 }
 
-test('UI fonts are local, cover both scripts and remain legible at narrow widths', async ({ page }) => {
+test('UI fonts are local, cover all three languages and remain legible at narrow widths', async ({
+  page,
+}) => {
   const remoteFonts: string[] = []
+  const local = preview.startsWith('file:') ? 'file:' : new URL(preview).origin + '/'
   page.on('request', (r) => {
-    if (r.resourceType() === 'font' && !/^(data:|http:\/\/127\.0\.0\.1:4191\/)/.test(r.url()))
+    if (r.resourceType() === 'font' && !r.url().startsWith('data:') && !r.url().startsWith(local))
       remoteFonts.push(r.url())
   })
   await page.goto(preview)
@@ -28,11 +31,17 @@ test('UI fonts are local, cover both scripts and remain legible at narrow widths
     const loaded = await Promise.all([
       document.fonts.load('550 30px "Geist Variable"', 'Misaka'),
       document.fonts.load('500 14px "Noto Sans SC Variable"', '研究原文'),
+      document.fonts.load('500 14px "Noto Sans JP Variable"', 'ひらがな漢字'),
     ])
     await document.fonts.ready
     return loaded.map((f) => f.length)
   })
   expect(fonts.every((n) => n > 0)).toBe(true)
+  expect(
+    await page.evaluate(() =>
+      [...document.fonts].some((f) => f.family === 'Noto Sans JP Variable' && f.status === 'loaded'),
+    ),
+  ).toBe(true)
   expect(remoteFonts).toEqual([])
   for (const group of ['.side-head', '.navfoot', '.label', '.composer-bar', '.top']) {
     await expect(page.locator(group).first()).toHaveCSS('display', 'flex')

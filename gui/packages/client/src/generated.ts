@@ -31,11 +31,100 @@ export type Questions = Question[]
 export type Revision = number
 export type Sessionid = string
 export type Workspaceid1 = string
+export type Backup = string
+export type Description1 = string
+export type Effect = 'read' | 'write'
+export type Executable = boolean
+export type Id1 = string
+export type Modelcalls = 'none' | 'on-execute'
+export type Permission = string
+export type Requiresconfirmation = boolean
+export type Requiressession = boolean
+export type Restore = string
+export type Backup1 = string
+export type Calls = number | null
+export type Confirmation = string | null
+export type Executable1 = boolean
+export type Impact = string
+export type Modelcalls1 = 'none' | 'on-execute'
+export type Operation = string
+export type Permission1 = string
+export type Plandigest = string | null
+export type Readonly = boolean
 export type Requestid = string
-export type Status = 'accepted' | 'completed' | 'rejected' | 'unknown'
+export type Requiresconfirmation1 = boolean
+export type Restore1 = string
+export type Sessionid1 = string | null
+export type Status = 'completed' | 'preview'
+export type Target = string
+export type Workspaceid2 = string
+export type Backuppath = string | null
+export type Calls1 = number | null
+export type Modelcalls2 = 'none' | 'on-execute'
+export type Operation1 = string
+export type Plandigest1 = string
+export type Readonly1 = boolean
+export type Requestid1 = string
+export type Sessionid2 = string | null
+export type Status1 = 'completed' | 'rejected' | 'unknown'
+export type Target1 = string
+export type Workspaceid3 = string
+export type Contextrequests = {
+  [k: string]: unknown
+}[]
+export type Contextusage =
+  | {
+      [k: string]: unknown
+    }[]
+  | null
+export type Recording = 'present' | 'incomplete' | 'unavailable'
+export type Sessionid3 = string
+export type Usagetrace = {
+  [k: string]: unknown
+} | null
+export type Workspaceid4 = string
+export type Requestid2 = string
+export type Status2 = 'accepted' | 'completed' | 'rejected' | 'unknown'
+export type Read = number
+export type Restricted = number
+export type Supported = number
+export type Total = number
+export type Write = number
+export type Defaultaccess = 'read-only'
+export type Billing = 'none' | 'local' | 'provider' | 'subscription'
+export type Confirmation1 = boolean
+export type Note = string
+export type Executionmode = 'read' | 'preview-confirm' | 'confirmed-receipt' | 'oauth' | 'interactive' | 'restricted'
+export type Guipath = string
+export type Id2 = string
+export type Choices = string[]
+export type Description2 = string
+export type Name = string
+export type Required = boolean
+export type Secret = boolean
+export type Type = 'string' | 'integer' | 'boolean' | 'object' | 'array'
+export type Parameters1 = ParameterSpec[]
+export type Permission2 = 'local-read' | 'local-write' | 'external-read' | 'external-write' | 'oauth' | 'restricted'
+export type Recipients = string[]
+export type Recovery = string
+export type Service = 'web' | 'mcp'
+export type Status3 = 'supported' | 'restricted'
+export type Mcp = OperationSpec[]
+export type Accounts = string[]
+export type Credentialstorage = 'system-vault' | 'local-reference' | 'none'
+export type Defaultaccess1 = 'read-only'
+export type Id3 = 'github' | 'notion' | 'obsidian' | 'zotero' | 'folder' | 'generic'
+export type Offline = 'local-only' | 'unavailable'
+export type Recovery1 = string
+export type Tools = string[]
+export type Writeapproval = boolean
+export type Providers = ProviderCapability[]
+export type Unknownresultpolicy = string
+export type Web = OperationSpec[]
+export type Writeflow = string[]
 export type Allowedactions = string[]
 export type Error = string
-export type Id1 = string
+export type Id4 = string
 export type Role = 'user' | 'assistant'
 export type Sourceids = string[]
 export type Text = string
@@ -45,13 +134,18 @@ export type Preview = string
 export type Revision1 = number
 export type State = 'idle' | 'working' | 'error' | 'paused'
 export type Title = string
-export type Workspaceid2 = string
+export type Workspaceid5 = string
 
 export interface GuiContract {
   change: Change
   hello: Hello
   interaction: Interaction
+  lcmOperation: LCMOperation
+  lcmPlan: LCMPlan
+  lcmReceipt: LCMReceipt
+  lcmUsage: LCMUsage
   receipt: Receipt
+  serviceCatalog: ServiceCatalog
   snapshot: Snapshot
 }
 export interface Change {
@@ -87,21 +181,143 @@ export interface Option {
   description: Description
   label: Label
 }
-export interface Receipt {
+export interface LCMOperation {
+  backup: Backup
+  description: Description1
+  effect: Effect
+  executable: Executable
+  id: Id1
+  modelCalls: Modelcalls
+  parameters: Parameters
+  permission: Permission
+  requiresConfirmation: Requiresconfirmation
+  requiresSession: Requiressession
+  restore: Restore
+}
+export interface Parameters {
+  [k: string]: unknown
+}
+export interface LCMPlan {
+  backup: Backup1
+  calls: Calls
+  confirmation?: Confirmation
+  data: Data
+  executable: Executable1
+  impact: Impact
+  modelCalls: Modelcalls1
+  operation: Operation
+  permission: Permission1
+  planDigest?: Plandigest
+  readOnly: Readonly
   requestId: Requestid
+  requiresConfirmation: Requiresconfirmation1
+  restore: Restore1
+  sessionId?: Sessionid1
   status: Status
+  target: Target
+  workspaceId: Workspaceid2
+}
+export interface Data {
+  [k: string]: unknown
+}
+export interface LCMReceipt {
+  backupPath?: Backuppath
+  calls: Calls1
+  data: Data1
+  modelCalls: Modelcalls2
+  operation: Operation1
+  planDigest: Plandigest1
+  readOnly: Readonly1
+  requestId: Requestid1
+  sessionId?: Sessionid2
+  status: Status1
+  target: Target1
+  workspaceId: Workspaceid3
+}
+export interface Data1 {
+  [k: string]: unknown
+}
+export interface LCMUsage {
+  contextRequests: Contextrequests
+  contextUsage?: Contextusage
+  recording: Recording
+  sessionId: Sessionid3
+  usage: Usage
+  usageTrace?: Usagetrace
+  workspaceId: Workspaceid4
+}
+export interface Usage {
+  [k: string]: unknown
+}
+export interface Receipt {
+  requestId: Requestid2
+  status: Status2
+}
+export interface ServiceCatalog {
+  coverage: Coverage
+  defaultAccess: Defaultaccess
+  mcp: Mcp
+  providers: Providers
+  unknownResultPolicy: Unknownresultpolicy
+  web: Web
+  writeFlow: Writeflow
+}
+export interface Coverage {
+  [k: string]: CoverageSpec
+}
+export interface CoverageSpec {
+  read: Read
+  restricted: Restricted
+  supported: Supported
+  total: Total
+  write: Write
+}
+export interface OperationSpec {
+  cost: CostSpec
+  executionMode: Executionmode
+  guiPath: Guipath
+  id: Id2
+  parameters: Parameters1
+  permission: Permission2
+  recipients: Recipients
+  recovery: Recovery
+  service: Service
+  status: Status3
+}
+export interface CostSpec {
+  billing: Billing
+  confirmation: Confirmation1
+  note?: Note
+}
+export interface ParameterSpec {
+  choices?: Choices
+  description?: Description2
+  name: Name
+  required?: Required
+  secret?: Secret
+  type: Type
+}
+export interface ProviderCapability {
+  accounts: Accounts
+  credentialStorage: Credentialstorage
+  defaultAccess: Defaultaccess1
+  id: Id3
+  offline: Offline
+  recovery: Recovery1
+  tools: Tools
+  writeApproval: Writeapproval
 }
 export interface Snapshot {
   allowedActions: Allowedactions
   error?: Error
-  id: Id1
+  id: Id4
   messages: Messages
   ownerInstanceId: Ownerinstanceid1
   preview?: Preview
   revision: Revision1
   state: State
   title: Title
-  workspaceId: Workspaceid2
+  workspaceId: Workspaceid5
 }
 export interface Message {
   role: Role

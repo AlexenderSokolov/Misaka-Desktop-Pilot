@@ -37,6 +37,7 @@ from . import (
 )
 from . import desk_store as store
 from .contracts import Identifier
+from .generation import Settings
 
 AUTHOR = "desk-author"
 
@@ -52,6 +53,8 @@ class Create(Command):
     title: str = Field(min_length=1, max_length=180, pattern=r"^[^\r\n]+$")
     body: str = Field(default="", max_length=8000)
     needs: list[Identifier] = Field(default_factory=list, max_length=30)
+    model: str | None = Field(default=None, min_length=1, max_length=650)
+    generationSettings: Settings | None = None
 
 
 class Review(Command):
@@ -68,6 +71,8 @@ class Send(Command):
     taskId: Identifier | None = None
     carry: bool = False
     approval: str = Field(default="", max_length=128)
+    model: str | None = Field(default=None, min_length=1, max_length=650)
+    generationSettings: Settings | None = None
 
 
 class Stop(Command):
@@ -87,6 +92,8 @@ def _schema(db):
         workspace TEXT, id TEXT, member TEXT, task TEXT, status TEXT, data TEXT NOT NULL, PRIMARY KEY(workspace,id))""")
     db.execute("""CREATE TABLE IF NOT EXISTS desktop_team_threads (
         workspace TEXT, member TEXT, sid TEXT, file TEXT, PRIMARY KEY(workspace,member))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS desktop_team_card_settings (
+        workspace TEXT, task TEXT, model TEXT, settings TEXT NOT NULL, PRIMARY KEY(workspace,task))""")
 
 
 def _directory(root, wid):
@@ -111,6 +118,33 @@ def _card(db, wid, tid):
     # The native card file acquires a run log as work proceeds. It is never
     # an approved input, even when the user asks for revisions of this card.
     return {**dict(row), "body": pinned[0]}
+
+
+def _save_card_settings(db, wid, cmd, tid):
+    if not {"model", "generationSettings"}.intersection(cmd.model_fields_set):
+        return
+    settings = (
+        cmd.generationSettings.model_dump(exclude_unset=True)
+        if cmd.generationSettings is not None else {}
+    )
+    db.execute(
+        "INSERT OR REPLACE INTO desktop_team_card_settings VALUES(?,?,?,?)",
+        (wid, tid, cmd.model, json.dumps(settings, ensure_ascii=False)),
+    )
+
+
+def _card_settings(db, wid, tid):
+    row = db.execute(
+        "SELECT model,settings FROM desktop_team_card_settings WHERE workspace=? AND task=?",
+        (wid, tid),
+    ).fetchone()
+    if not row:
+        return None
+    try:
+        settings = Settings.model_validate(json.loads(row[1]))
+    except (ValueError, TypeError):
+        raise HTTPException(409, "任务卡的模型设置已变化，请重新创建。") from None
+    return {"model": row[0], "settings": settings}
 
 
 def _save(db, wid, item):
@@ -150,6 +184,7 @@ def _snapshot(db, wid):
             {
                 "id": tid,
                 "member": row["assignee"],
+                "model": row["model"],
                 "title": row["title"],
                 "body": row["body"],
                 "status": row["status"],
@@ -170,24 +205,34 @@ def _snapshot(db, wid):
     }
 
 
-async def _recipient(wid, member, *, local=False):
+async def _recipient(wid, member, *, local=False, model=None, settings=None):
     with preferences.research_scope(wid):
         status = await desk_model.inspect_setup()
     if member not in status.sisters or member == AUTHOR:
         raise HTTPException(409, "该成员不可用，请先添加或重新选择成员。")
-    model = status.sisterModels.get(member)
-    if local:
-        return model, None
-    if not status.configured or not model or model not in status.modelCapabilities:
+    selected = model or status.sisterModels.get(member)
+    if local and model is None and settings is None:
+        # Card creation historically did not require a configured provider. Keep
+        # that path unchanged unless the caller explicitly chooses controls.
+        return selected, None
+    if not status.configured or not selected or selected not in status.modelCapabilities:
         raise HTTPException(409, "请先连接该成员使用的模型。")
     prefs = preferences.effective(wid)
-    cap = status.modelCapabilities[model]
-    if prefs.allowedLocalModel and not cap.get("isLocal"):
+    cap = status.modelCapabilities[selected]
+    if prefs.allowedLocalModel and (selected != prefs.allowedLocalModel or not cap.get("isLocal")):
         raise HTTPException(403, "请核对项目指定的本机模型。")
-    _permitted(wid, model)
-    return model, generation.resolve(
-        cap, generation.options(prefs, member, None, {}), research=True
+    if local:
+        preferences.enforce_research(
+            wid, {"model": selected, "limit": 1, "generationSettings": {}}
+        )
+    else:
+        _permitted(wid, selected)
+    config = generation.resolve(
+        cap,
+        generation.options(prefs, member, settings, {}),
+        research=True,
     )
+    return selected, config
 
 
 def _permitted(wid, model):
@@ -213,6 +258,7 @@ def _create(db, root, wid, cmd, model):
         needs=cmd.needs,
     )
     db.execute("INSERT INTO desktop_team_cards VALUES(?,?,?)", (wid, tid, cmd.body))
+    _save_card_settings(db, wid, cmd, tid)
     if cmd.needs:
         tasks.promote_task(db, tid)
 
@@ -302,6 +348,14 @@ def _message(db, wid, cmd, model, config):
         "previous": previous,
         "prompt": prompt,
     }
+
+
+def _digest(cmd):
+    excluded = {
+        name for name in ("model", "generationSettings")
+        if hasattr(cmd, name) and name not in cmd.model_fields_set
+    }
+    return store.request_digest(cmd.model_dump(exclude=excluded))
 
 
 def _approval(app, client, wid, cmd, info, expires):
@@ -508,14 +562,28 @@ async def dispatch(request):
         if request.method == "POST"
         else None
     )
-    digest = store.request_digest(cmd.model_dump()) if cmd else ""
+    digest = _digest(cmd) if cmd else ""
+    bound = None
     with store.transaction(root, wid, board=True) as (db, _):
         _schema(db)
         _recover(db, wid)
         if not cmd or store.check_receipt(db, wid, "team", cmd.requestId, digest):
             return JSONResponse(_snapshot(db, wid))
+        if isinstance(cmd, Send) and cmd.taskId:
+            _card(db, wid, cmd.taskId)
+            bound = _card_settings(db, wid, cmd.taskId)
     if isinstance(cmd, (Create, Send)):
-        model, config = await _recipient(wid, cmd.member, local=isinstance(cmd, Create))
+        selected = cmd.model
+        if selected is None and bound:
+            selected = bound["model"]
+        if "generationSettings" in cmd.model_fields_set:
+            settings = cmd.generationSettings
+        else:
+            settings = bound["settings"] if bound else None
+        model, config = await _recipient(
+            wid, cmd.member, local=isinstance(cmd, Create),
+            model=selected, settings=settings,
+        )
     job = None
     with store.transaction(root, wid, board=True) as (db, _):
         _recover(db, wid)

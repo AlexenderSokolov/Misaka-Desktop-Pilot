@@ -57,3 +57,36 @@ def test_graph_preview_is_local_and_bound_to_authorized_input(
         limits[k] for k in ("max_depth", "max_nodes", "parallel", "sister_parallel")
     ] == [2, 3, 2, 1]
     assert not model.requests
+
+
+def test_same_name_editions_keep_distinct_preview_evidence_and_digests(client, model, monkeypatch):
+    from misaka.serve import workspaces
+
+    desk = Desk(client)
+    first = client.post(f"{API}/workspaces/{desk.id}/materials", params={"name": "同名材料.txt"},
+                        content="甲版：登记九十户。".encode()).json()
+    second = client.post(f"{API}/workspaces/{desk.id}/materials", params={"name": "同名材料.txt"},
+                         content="乙版：登记一百户。".encode()).json()
+    assert first["id"] != second["id"] and first["name"] == second["name"]
+    assert client.post(API + "/setup/sister", json={"id": "10032"}).status_code == 200
+    body = {"workspaceId": desk.id, "requestId": "same-name", "question": "核对登记户数",
+            "sourceIds": [first["id"], second["id"]], "maxCalls": 4, "mode": "standard"}
+    res = client.post(RUNS + "/preview", json=body)
+    assert res.status_code == 200, res.text
+    plan = res.json()
+    assert "[1:" in plan["excerpt"] and "[2:" in plan["excerpt"]
+    assert "甲版" in plan["excerpt"] and "乙版" in plan["excerpt"]
+    excerpt = plan["excerpt"]
+    second_start = excerpt.index("[2:")
+    assert "甲版" in excerpt[:second_start] and "乙版" in excerpt[second_start:]
+    # Changing only the edition contents invalidates the digest bound to the excerpt.
+    old = workspaces.context_for
+    monkeypatch.setattr(workspaces, "context_for", lambda *a: excerpt.replace("乙版：登记一百户。", "丙版：登记五十户。"))
+    stale = client.post(RUNS, json=body | {"expectedModels": plan["models"], "previewDigest": plan["digest"]})
+    assert stale.status_code == 409
+    monkeypatch.setattr(workspaces, "context_for", old)
+    fresh = client.post(RUNS + "/preview", json=body)
+    assert fresh.json()["digest"] == plan["digest"]
+    monkeypatch.setattr(workspaces, "context_for", lambda *a: excerpt.replace("乙版：登记一百户。", "丙版：登记五十户。"))
+    changed = client.post(RUNS + "/preview", json=body)
+    assert changed.json()["digest"] != plan["digest"]

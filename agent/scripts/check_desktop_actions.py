@@ -115,6 +115,8 @@ def inventory():
     from misaka import extensions
     from misaka.cli import app, trace
     from misaka.cli.setup_wizard import SECTIONS
+    from misaka.core.skills.catalog import OPERATIONS as SKILL_OPERATIONS
+    from misaka.core.skills.catalog import validate as validate_skill_operations
     from misaka.core.slash_commands import (
         _LOCAL_ALIAS_SLASH_COMMANDS,
         BUILTIN_SLASH_COMMANDS,
@@ -214,11 +216,19 @@ def inventory():
         entries
     ):
         raise ValueError("桌面动作编号或调用名称重复")
+    contracts = {row["id"]: row for row in entries}
+    validate_contracts(contracts)
+    validate_skill_operations(operations["skills"])
+    skill_operations = {row.id: row.public() for row in SKILL_OPERATIONS}
+    if len(skill_operations) != len(SKILL_OPERATIONS):
+        raise ValueError("Skills 操作目录编号重复")
     return {
         "operations": operations,
         "flags": flags,
         "slash": slash,
         "actions": actions,
+        "contracts": contracts,
+        "skillOperations": skill_operations,
         "bundled": set(bundled),
     }
 
@@ -259,14 +269,14 @@ doctor|代理|maintenance|本机诊断，不直接代替 CLI 权限修复。
 OPERATIONS = """
 setup|model sisters skills documents research project|局部|settings|可从各设置页进入。角色和材料管理范围见下文。
 setup|environment|代理|maintenance|安装版内置运行环境，提供诊断。
-setup|web|待补|-|完整网络服务设置尚未迁入。
+setup|web|局部|connections|网络服务设置、提供者与账户由桌面 typed 服务逐项预览确认。
 task|add start|局部|task|可指定成员和前置依赖，发送前预览。未覆盖 CLI 所有参数。
 task|ID --delete|受限|-|保留历史记录。
 net|status panes explain|待补|-|未展示外部守护进程和窗格。
 net|read send close stop run-card|受限|-|不控制外部终端进程。
 trace|last show analyze|局部|session.usage|只展示当前工作台的用量与上下文记录。
 research|verify|局部|doc.verify links|可核对原句或获准项目记录，不等于全部离线报告审查。
-web|configure status set unset providers setup enable disable accounts login logout|待补|connections|现有连接不等于 CLI Web 后端及其账户系统。
+web|configure status set unset providers setup enable disable accounts login logout|局部|connections|Web 20 项单独登记；本机读取零调用，配置写入逐次预览确认，登录只走官方通道。
 web|browser-status browser-providers browser-setup browser-install browser-connect browser-disconnect gateway-login gateway-logout gateway-status|受限|-|不接管外部浏览器与网关会话。
 moa|list configure|局部|model.presets|显示、编辑和设定默认组合，不会隐式执行模型请求。
 moa|delete|受限|-|桌面不直接物理清除组合。
@@ -291,11 +301,11 @@ lcm|backup|代理|maintenance|桌面备份整个受管数据目录，不能等�
 lcm|clear repair import rotate externalize-backfill state-embedding-backfill|受限|-|内部存储变更操作不直接暴露。
 skills|list pending approve reject ledger rollback usage audit setup|局部|market|查看、审核、版本与使用记录仅限工作台项目。
 skills|hub-browse hub-inspect hub-install hub-installed hub-search hub-uninstall hub-update hub-update-check|局部|market|精选方法和可审查的 GitHub 方法，未涵盖所有 CLI 仓库。
-skills|scan mode adopt pin unpin archive restore optional-list optional-restore|待补|market|不把界面置顶、停用或回退视作 CLI 文件操作。
-skills|sync-on sync-off sync-device sync-pull sync-push sync-status org-clear org-propose org-pull|待补|-|设备同步和组织管理未接入。
-skills|curator-status curator-run curator-pause curator-resume generation-activate generation-status|待补|-|整理任务和批次激活未接入。
-skills|backup backups restore-backup hub-snapshot-export hub-snapshot-import|待补|-|应用备份不等于方法仓库快照。
-skills|tap-add tap-list tap-remove bundled-diff bundled-modified bundled-opt-in bundled-opt-out bundled-remove bundled-reset bundled-sync|待补|-|额外分发源与内置文件同步未接入。
+skills|scan mode adopt pin unpin archive restore optional-list optional-restore|局部|market|服务层已接入；变更先预览确认，归档与恢复保留原字节和回执。
+skills|sync-on sync-off sync-device sync-pull sync-push sync-status org-clear org-propose org-pull|局部|market|设备与组织范围在预览中明示；远端操作需确认精确来源，未知结果不重放。
+skills|curator-status curator-run curator-pause curator-resume generation-activate generation-status|局部|market|整理与批次激活复用 core 状态、备份和 writer generation；模型辅助整理默认关闭。
+skills|backup backups restore-backup hub-snapshot-export hub-snapshot-import|局部|market|备份、快照与恢复复用现有角色存储和事务，不另建技能数据库。
+skills|tap-add tap-list tap-remove bundled-diff bundled-modified bundled-opt-in bundled-opt-out bundled-remove bundled-reset bundled-sync|局部|market|第三方来源与随包文件变更先预览；服务不接受任意目录或脚本执行。
 skills|hub-publish|受限|-|不发布第三方代码或替作者公开投稿。
 """
 SLASH = """
@@ -365,8 +375,165 @@ def rows(spec, grouped=False):
         yield prefix, keys, status, linked, note
 
 
+def validate_contracts(contracts):
+    """Fail closed when a shipped action is missing any GUI-facing decision."""
+    top = {
+        "contractVersion", "id", "alias", "labels", "effect", "unavailable",
+        "parameters", "modelPolicy", "permission", "cost", "recipient",
+        "guiPath", "execution", "recovery",
+    }
+    parameter_fields = {
+        "name", "type", "required", "default", "options", "descriptionKey",
+    }
+    parameter_types = {
+        "string", "integer", "boolean", "identifier", "string[]",
+        "identifier[]", "settings",
+    }
+    for key, row in contracts.items():
+        missing = top - set(row)
+        if missing:
+            raise ValueError(f"动作 {key} 缺少契约字段 {sorted(missing)}")
+        if row["contractVersion"] != 1 or row["id"] != key:
+            raise ValueError(f"动作 {key} 的契约版本或编号无效")
+        if not isinstance(row["alias"], str) or not row["alias"]:
+            raise ValueError(f"动作 {key} 的调用名无效")
+        if row["unavailable"] is not None and not isinstance(row["unavailable"], str):
+            raise ValueError(f"动作 {key} 的不可用原因无效")
+        if set(row["labels"]) != {"zh-CN", "ja", "en"} or not all(row["labels"].values()):
+            raise ValueError(f"动作 {key} 缺少三语标签")
+        if row["effect"] not in {"open", "read", "session"}:
+            raise ValueError(f"动作 {key} 的效果无效")
+        names = set()
+        for parameter in row["parameters"]:
+            absent = parameter_fields - set(parameter)
+            if absent:
+                raise ValueError(f"动作 {key} 的参数缺少 {sorted(absent)}")
+            name = parameter["name"]
+            if not re.fullmatch(r"[a-z][A-Za-z0-9]*", name) or name in names:
+                raise ValueError(f"动作 {key} 的参数名无效或重复：{name}")
+            names.add(name)
+            if parameter["type"] not in parameter_types:
+                raise ValueError(f"动作 {key} 的参数类型无效：{name}")
+            if type(parameter["required"]) is not bool:
+                raise ValueError(f"动作 {key} 的必填标记无效：{name}")
+            if parameter["options"] is not None and not isinstance(parameter["options"], list):
+                raise ValueError(f"动作 {key} 的可选值无效：{name}")
+            if not parameter["descriptionKey"]:
+                raise ValueError(f"动作 {key} 缺少参数说明键：{name}")
+            unknown_bounds = set(parameter) - parameter_fields - {
+                "minItems", "maxItems", "minimum", "maximum", "minLength", "maxLength",
+            }
+            if unknown_bounds:
+                raise ValueError(f"动作 {key} 的参数约束未登记：{sorted(unknown_bounds)}")
+            for bound in ("minItems", "maxItems", "minimum", "maximum", "minLength", "maxLength"):
+                if bound in parameter and type(parameter[bound]) is not int:
+                    raise ValueError(f"动作 {key} 的参数约束类型无效：{name}.{bound}")
+            default = parameter["default"]
+            kind = parameter["type"]
+            valid = (
+                default is None
+                or (kind in {"string", "identifier"} and isinstance(default, str))
+                or (kind == "integer" and type(default) is int)
+                or (kind == "boolean" and type(default) is bool)
+                or (kind in {"string[]", "identifier[]"} and isinstance(default, list)
+                    and all(isinstance(item, str) for item in default))
+                or (kind == "settings" and isinstance(default, dict))
+            )
+            if not valid:
+                raise ValueError(f"动作 {key} 的参数默认值类型无效：{name}")
+            if default is not None and parameter["options"] and default not in parameter["options"]:
+                raise ValueError(f"动作 {key} 的参数默认值不在可选范围内：{name}")
+        policy = row["modelPolicy"]
+        if set(policy) != {
+            "requiresModel", "allowedModels", "allowModelOverride",
+            "allowReasoningOverride", "allowContextWindowOverride",
+            "allowMaxOutputOverride", "source",
+        }:
+            raise ValueError(f"动作 {key} 的模型策略不完整")
+        if type(policy["requiresModel"]) is not bool or any(
+            type(policy[name]) is not bool for name in (
+                "allowModelOverride", "allowReasoningOverride",
+                "allowContextWindowOverride", "allowMaxOutputOverride",
+            )
+        ):
+            raise ValueError(f"动作 {key} 的模型策略标记无效")
+        if policy["allowedModels"] not in {
+            "none", "configured", "selected", "confirmed-roles", "member-role"
+        } or policy["source"] not in {"none", "project-preferences", "confirmed-plan"}:
+            raise ValueError(f"动作 {key} 的模型来源无效")
+        permission = row["permission"]
+        if set(permission) != {"capabilities", "workspace", "materials", "members", "external"}:
+            raise ValueError(f"动作 {key} 的权限契约不完整")
+        if not permission["capabilities"] or permission["workspace"] != "required":
+            raise ValueError(f"动作 {key} 的项目权限无效")
+        if not all(isinstance(item, str) and item for item in permission["capabilities"]):
+            raise ValueError(f"动作 {key} 的能力列表无效")
+        if type(permission["external"]) is not bool:
+            raise ValueError(f"动作 {key} 的外部权限标记无效")
+        if permission["materials"] not in {"none", "selected", "approved-run"}:
+            raise ValueError(f"动作 {key} 的材料范围无效")
+        if permission["members"] not in {"none", "selected", "project-roster"}:
+            raise ValueError(f"动作 {key} 的成员范围无效")
+        cost = row["cost"]
+        if set(cost) != {"kind", "modelCalls", "budgetSource", "mayIncurProviderFee"}:
+            raise ValueError(f"动作 {key} 的费用契约不完整")
+        if cost["kind"] not in {"zero", "possible"} or not cost["budgetSource"]:
+            raise ValueError(f"动作 {key} 的费用来源无效")
+        if cost["kind"] == "zero" and cost["modelCalls"] != 0:
+            raise ValueError(f"动作 {key} 的零调用标记无效")
+        if cost["kind"] == "possible" and cost["modelCalls"] is not None:
+            raise ValueError(f"动作 {key} 的预估调用无效")
+        if type(cost["mayIncurProviderFee"]) is not bool or cost["mayIncurProviderFee"] != (cost["kind"] != "zero"):
+            raise ValueError(f"动作 {key} 的费用提示无效")
+        recipient = row["recipient"]
+        if set(recipient) != {"kind", "selection"} or recipient["kind"] not in {
+            "local", "member", "external"
+        }:
+            raise ValueError(f"动作 {key} 的接收者无效")
+        if not isinstance(recipient["selection"], str) or not recipient["selection"]:
+            raise ValueError(f"动作 {key} 的接收者选择无效")
+        if not isinstance(row["guiPath"], str) or not row["guiPath"].startswith("/"):
+            raise ValueError(f"动作 {key} 缺少工作台路径")
+        execution = row["execution"]
+        if set(execution) != {
+            "mode", "preview", "execute", "handler", "sideEffects", "writes",
+            "eventKind", "delegateRoute",
+        }:
+            raise ValueError(f"动作 {key} 的执行契约不完整")
+        if execution["mode"] not in {"native", "client"} or execution["handler"] not in {
+            "session", "verify", "client"
+        }:
+            raise ValueError(f"动作 {key} 的执行方式无效")
+        if execution["preview"] != "/api/v1/actions/preview" or execution["execute"] != "/api/v1/actions/execute":
+            raise ValueError(f"动作 {key} 的执行端点无效")
+        if execution["sideEffects"] not in {"none", "local-read", "session-write"}:
+            raise ValueError(f"动作 {key} 的副作用声明无效")
+        if (
+            type(execution["writes"]) is not bool
+            or (execution["eventKind"] is not None and not isinstance(execution["eventKind"], str))
+        ):
+            raise ValueError(f"动作 {key} 的执行标记无效")
+        if execution["delegateRoute"] is not None and not isinstance(execution["delegateRoute"], str):
+            raise ValueError(f"动作 {key} 的委托端点无效")
+        recovery = row["recovery"]
+        if set(recovery) != {
+            "duplicateRequest", "sameIdDifferentContent", "unknownReceipt",
+            "staleRevision", "confirmation", "receiptRoute",
+        }:
+            raise ValueError(f"动作 {key} 的恢复契约不完整")
+        if recovery["sameIdDifferentContent"] != "conflict" or recovery["unknownReceipt"] != "inspect-before-manual-retry":
+            raise ValueError(f"动作 {key} 的恢复规则无效")
+        if recovery["duplicateRequest"] != "return-original-receipt" or recovery["staleRevision"] != "refresh-and-preview" or recovery["confirmation"] != "digest-bound":
+            raise ValueError(f"动作 {key} 的恢复规则无效")
+        if recovery["receiptRoute"] != "/api/v1/receipts/{requestId}":
+            raise ValueError(f"动作 {key} 的回执端点无效")
+
+
 def document(data):
+    validate_contracts(data["contracts"])
     ops, actions, slash = data["operations"], data["actions"], data["slash"]
+    skill_ops = data["skillOperations"]
+    check_names("Skills 操作", ops["skills"], skill_ops)
     fixed = {
         name for group, values in slash.items() if group != "动态" for name in values
     }
@@ -395,7 +562,7 @@ def document(data):
         (
             f"按本仓的注册表核对了 {len(ops[''])} 个顶层命令，其中有 {len(data['bundled'])} 个随包扩展命令。"
             f"下表另列 {len(verbs)} 个命令操作与读法。交互终端有 {len({name.split()[0] for name in fixed})} 个固定斜杠名称，"
-            f"另有参数变体和动态入口。桌面动作目录有 {len(actions)} 项。各入口含义有重叠，不能相加计算覆盖率。"
+            f"另有参数变体和动态入口。桌面动作目录有 {len(actions)} 项，Skills typed 操作目录有 {len(skill_ops)} 项。各入口含义有重叠，不能相加计算覆盖率。"
         ),
         "",
         (
@@ -409,6 +576,11 @@ def document(data):
         + "。"
         + f"按实际参数统计，skills 去重后有 {len(ops['skills'])} 项操作，web 有 {len(ops['web'])} 项。"
         "LCM 按首层操作登记，内部维护参数仍以该命令的帮助为准。",
+        "",
+        (
+            "Web 的 20 项操作与 MCP 账户/工具能力由 `/api/v1/service-catalog` 分开发布，不合并为一个覆盖率数字。"
+            "Web 配置写入与 MCP 工具写入统一使用 preview → confirmation → execute；未知结果先回查，不自动重发。"
+        ),
     ]
     for title, spec, _ in chunks:
         out.extend(
@@ -460,15 +632,66 @@ def document(data):
             "",
             "## 桌面动作目录",
             "",
-            "记录动作编号、输入框入口及目录声明的第一步。打开功能后仍需按各自规则确认发送和写入。",
+            (
+                "记录动作编号、输入框入口、工作台路径及目录声明的第一步。"
+                "完整 typed 参数、模型、权限、费用、接收者、执行与恢复字段由 `/api/v1/actions` 返回；"
+                "打开功能后仍需按各自规则确认发送和写入。契约示例见 [动作契约](action-contracts.md)。"
+            ),
             "",
-            "| 动作 ID | 调用 | 名称 | 第一步 |",
-            "|---|---|---|---|",
+            "| 动作 ID | 调用 | 名称 | 参数 | 模型 | 费用 | 接收者 | 工作台路径 | 第一步 |",
+            "|---|---|---|---|---|---|---|---|---|",
         ]
     )
     for key, (alias, label, effect) in sorted(actions.items()):
         step = {"open": "打开或选择", "read": "本机读取", "session": "会话操作"}[effect]
-        out.append(f"| `{key}` | `/{alias}` | {label} | {step} |")
+        row = data["contracts"][key]
+        parameters = "、".join(f"`{p['name']}`" for p in row["parameters"]) or "—"
+        model = "需要" if row["modelPolicy"]["requiresModel"] else "不需要"
+        cost = "零调用" if row["cost"]["kind"] == "zero" else "可能调用"
+        out.append(
+            f"| `{key}` | `/{alias}` | {label} | {parameters} | {model} | {cost} | "
+            f"{row['recipient']['kind']} | `{row['guiPath']}` | {step} |"
+        )
+    out.extend(
+        [
+            "",
+            "## Skills 操作目录",
+            "",
+            (
+                "目录与 CLI 的 57 个 Skills 操作逐一核对。参数列中的“必填”属于服务 API；CLI 自有参数仍以帮助为准。"
+                "所有变更都先预览再确认执行，回执按请求编号幂等；未知结果只登记，不自动重放。"
+            ),
+            "",
+            "| 操作 | 参数 | 权限 | 费用 | 接收者 | GUI 路径 | 执行模式 | 恢复规则 | 支持状态 |",
+            "|---|---|---|---|---|---|---|---|---|",
+        ]
+    )
+    support_labels = {"supported": "已支持", "partial": "局部支持", "restricted": "受限"}
+    mode_labels = {"read": "只读", "preview-execute": "预览→确认→执行", "read-or-preview-execute": "只读或预览→确认→执行"}
+    for key, row in sorted(skill_ops.items()):
+        params = []
+        for item in row["parameters"]:
+            label = item["name"] + ("（必填）" if item["required"] else "")
+            if item.get("choices"):
+                label += "=" + "|".join(item["choices"])
+            params.append(label)
+        cost = row["cost"]
+        fees = []
+        if cost["network"] != "none":
+            fees.append("网络" + ("写入" if cost["network"] == "write" else "读取"))
+        if cost["model"] != "none":
+            fees.append("模型" + ("可选" if cost["model"] == "optional" else "必需"))
+        if cost["billing"] != "none":
+            fees.append("计费=" + cost["billing"])
+        status = support_labels[row["support"]]
+        if row["reason"]:
+            status += "：" + row["reason"]
+        out.append(
+            f"| `{key}` | {'、'.join('`' + p + '`' for p in params) or '—'} "
+            f"| {'、'.join(row['permissions'])} | {'、'.join(fees) or '无'} "
+            f"| {row['recipient']} | `{row['guiPath']}` | {mode_labels[row['executionMode']]} "
+            f"| {row['recovery']} | {status} |"
+        )
     out.extend(
         [
             "",

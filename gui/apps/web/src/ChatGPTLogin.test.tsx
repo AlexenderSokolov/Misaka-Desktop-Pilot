@@ -58,3 +58,53 @@ it('displays reserve only and prevents an unsupported strict output cap', () => 
   expect(generationIssue(caps, { maxOutput: 600 })).toMatch(/strict output limit/)
   expect(generationIssue({ ...caps, supportsMaxOutputTokens: true }, { maxOutput: 600 })).toBe('')
 })
+
+it.each([
+  [
+    'zh-CN',
+    '使用 ChatGPT 订阅',
+    '已授权使用订阅，请在下方选择模型并验证。',
+    '刷新模型目录',
+    '退出此账户',
+    '继续使用 ChatGPT',
+    '管理 ChatGPT 用量',
+  ],
+  [
+    'en',
+    'Use your ChatGPT plan',
+    'Authorized. Choose and verify a model below.',
+    'Refresh models',
+    'Sign out',
+    'Continue with ChatGPT',
+    'Manage usage',
+  ],
+  [
+    'ja',
+    'ChatGPT プランを使用',
+    '承認済み。下でモデルを選択して確認してください。',
+    'モデルを更新',
+    'ログアウト',
+    'ChatGPT を続ける',
+    '使用量の管理',
+  ],
+] as const)(
+  'renders ChatGPT account controls in %s',
+  async (language, heading, authorized, refresh, signOut, continueWith, usage) => {
+    chooseLanguage(language)
+    vi.spyOn(api, 'get').mockResolvedValue({
+      ...idle,
+      state: 'complete',
+      accounts: [
+        { provider: 'test', enabled: true, signedIn: true, models: [{ id: 'id', name: 'Study Model' }] },
+      ],
+    })
+    render(<ChatGPTLogin workspaceId="project" />)
+    expect(screen.getByRole('heading', { name: heading })).toBeTruthy()
+    expect(await screen.findByText(authorized)).toBeTruthy()
+    expect(screen.getByRole('button', { name: refresh })).toBeTruthy()
+    expect(screen.getByRole('button', { name: signOut })).toBeTruthy()
+    expect(screen.getByRole('button', { name: continueWith })).toBeTruthy()
+    expect(screen.getByRole('button', { name: usage })).toBeTruthy()
+    expect(screen.getByText('Study Model')).toBeTruthy()
+  },
+)

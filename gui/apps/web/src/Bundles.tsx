@@ -3,7 +3,7 @@ import { api, useGet, url, refresh, err } from './api'
 import type { Catalog, MethodChoice } from './Marketplace'
 import { Dialog } from './Panels'
 import { copiesPath } from './desk/Copies'
-import { tr } from './locale'
+import { tr, useLocale } from './locale'
 type Bundle = { name: string; methods: MethodChoice[] }
 function list(raw?: string): Bundle[] {
   try {
@@ -34,6 +34,7 @@ export function Bundles({
   market: () => void
   close: () => void
 }) {
+  useLocale()
   const path = copiesPath(w),
     slot = 'bundles'
   const { data: catalog, error } = useGet<Catalog>('/workspaces/' + url(w) + '/market')
@@ -64,7 +65,7 @@ export function Bundles({
         value: JSON.stringify(next),
       })
       await refresh(path)
-      report(res.conflict ? '另一窗口修改了组合，请核对后重试。' : '已保存本项目的方法组合。')
+      report(res.conflict ? tr('另一窗口修改了组合，请核对后重试。') : tr('已保存本项目的方法组合。'))
     } catch (e) {
       report(err(e))
     } finally {
@@ -73,7 +74,9 @@ export function Bundles({
   }
   return (
     <Dialog title={tr('方法组合')} close={close}>
-      <p className="explain">按顺序应用 1–4 种已启用的文字方法。需要外部工具的方法请在研究计划中选用。</p>
+      <p className="explain">
+        {tr('按顺序应用 1–4 种已启用的文字方法。需要外部工具的方法请在研究计划中选用。')}
+      </p>
       <div className="action-choices">
         {choices.map((m) => (
           <button
@@ -108,7 +111,7 @@ export function Bundles({
           </li>
         ))}
       </ol>
-      {!!picked.length && !valid && <p role="alert">方法已变化，请重新选择有效版本。</p>}
+      {!!picked.length && !valid && <p role="alert">{tr('方法已变化，请重新选择有效版本。')}</p>}
       <div className="desk-line">
         <input
           aria-label={tr('组合名称')}
@@ -124,7 +127,7 @@ export function Bundles({
             save([...items.filter((i) => i.name !== name.trim()), { name: name.trim(), methods: picked }])
           }
         >
-          {items.some((i) => i.name === name.trim()) ? '更新组合' : '保存组合'}
+          {items.some((i) => i.name === name.trim()) ? tr('更新组合') : tr('保存组合')}
         </button>
       </div>
       {items.map((b) => (

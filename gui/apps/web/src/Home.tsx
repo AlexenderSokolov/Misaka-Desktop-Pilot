@@ -53,9 +53,14 @@ export function Projects({
   return (
     <Dialog title={tr('项目与待办')} close={close} wide>
       <div className="desk-line">
-        <input placeholder="搜索项目或待办" type="search" value={q} onChange={(e) => set(e.target.value)} />
+        <input
+          placeholder={tr('搜索项目或待办')}
+          type="search"
+          value={q}
+          onChange={(e) => set(e.target.value)}
+        />
         <button className="secondary" onClick={() => archive(!archived)}>
-          {archived ? '返回项目' : '查看归档'}
+          {archived ? tr('返回项目') : tr('查看归档')}
         </button>
       </div>
       <div className="doclist">
@@ -81,7 +86,7 @@ export function Projects({
                   <button onClick={() => open(p)}>
                     {p.pinned ? <Pin /> : <BookOpen />}
                     {p.name}
-                    {p.id === w ? ' · 当前' : ''}
+                    {p.id === w ? ' ' + tr('· 当前') : ''}
                   </button>
                   <span className="grow" />
                   <button
@@ -93,19 +98,19 @@ export function Projects({
                     {tr('改名')}
                   </button>
                   <button onClick={() => save(p, { pinned: !p.pinned })}>
-                    {p.pinned ? '取消置顶' : '置顶'}
+                    {p.pinned ? tr('取消置顶') : tr('置顶')}
                   </button>
                   <button onClick={() => save(p, { archived: !p.archived })}>
-                    {p.archived ? '恢复' : '归档'}
+                    {p.archived ? tr('恢复') : tr('归档')}
                   </button>
                 </>
               )}
             </div>
           ))}
-        <p className="hint">归档只收起项目入口。原目录、研究和执行状态保持不变。</p>
+        <p className="hint">{tr('归档只收起项目入口。原目录、研究和执行状态保持不变。')}</p>
         <h3>{tr('各项目待办')}</h3>
         {tasks.error && <p>{err(tasks.error)}</p>}
-        {tasks.data?.items.length === 0 && <p className="hint">暂无待处理研究。</p>}
+        {tasks.data?.items.length === 0 && <p className="hint">{tr('暂无待处理研究。')}</p>}
         {tasks.data?.items.map((t) => {
           const p = projects.find((x) => x.id === t.workspace)
           return p && (p.name + t.question + t.reason).includes(q.trim()) ? (
@@ -180,11 +185,10 @@ export function StartHere({
           <span>
             {last.tab === 'run' && run
               ? run.question
-              : (last.tab === 'plan' ? '拟定计划 · ' : '') +
-                (doc?.name ?? '原文') +
-                ' · 第 ' +
-                (last.page ?? 1) +
-                ' 页'}
+              : (last.tab === 'plan' ? tr('拟定计划 ·') + ' ' : '') +
+                (doc?.name ?? tr('原文')) +
+                ' ' +
+                tr('· 第 {page} 页').replace('{page}', String(last.page ?? 1))}
           </span>
         </button>
       )}
@@ -193,7 +197,9 @@ export function StartHere({
           <LayoutGrid />
           <b>{tr('项目与待办')}</b>
           <span>
-            {pending.length ? '本项目 ' + pending.length + ' 项需要处理' : tr('查看其他项目、置顶与归档')}
+            {pending.length
+              ? tr('本项目 {count} 项需要处理').replace('{count}', String(pending.length))
+              : tr('查看其他项目、置顶与归档')}
           </span>
         </button>
       )}

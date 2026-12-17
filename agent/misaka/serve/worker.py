@@ -15,6 +15,9 @@ import sys
 import time
 from pathlib import Path
 
+from misaka.ai.runtime_observation import observe
+from misaka.core.request_usage import summarize_requests
+from misaka.core.runtime_trace import read_trace
 from misaka.core.session_manager import SessionManager, readSessionHeader
 from misaka.core.session_write_lock import SessionWriteConflictError, SessionWriteLock
 from misaka.utils.values import read_field
@@ -108,7 +111,9 @@ def messages(path):
             pending = entry["data"]
         elif entry.get("type") == "custom" and entry.get("customType") == USAGE:
             if result and result[-1]["role"] == "assistant":
-                result[-1]["contextUsage"] = entry.get("data", {}).get("requests", [])
+                data = entry.get("data", {})
+                result[-1]["contextUsage"] = data.get("requests", [])
+                result[-1]["usageTrace"] = data.get("trace")
         elif entry.get("type") == "message":
             message = entry["message"]
             role = message.get("role")
@@ -123,6 +128,19 @@ def messages(path):
             if text:
                 result.append({"role": role, "text": text, "sourceIds": sources, "mode": "input"})
     return result
+
+
+def _trace_usage(session_id):
+    """Summarize the current turn without copying prompt or response content."""
+    try:
+        events, _incomplete = read_trace(session_id)
+        turns = [row["turn"] for row in events if type(row.get("turn")) is int]
+        if turns:
+            current = max(turns)
+            events = [row for row in events if row.get("turn") == current]
+        return summarize_requests(events, include_details=True)
+    except Exception:  # noqa: BLE001 - usage trace is optional diagnostics
+        return None
 
 
 def _write(event):
@@ -414,6 +432,10 @@ async def _run(job):
                     report["purpose"] = "summary" if summarizing else "chat"
                     report["model"] = request_model.provider + "/" + request_model.id
                     reports.append(report)
+                    observe("request_payload", status="prepared", counts={
+                        "estimated_input": report["estimatedInput"],
+                        **report["breakdown"],
+                    })
                     return payload
 
                 options.onPayload = inspect_payload
@@ -449,7 +471,10 @@ async def _run(job):
                     chat = next((r for r in reversed(reports) if r["purpose"] == "chat"), None)
                     if chat:
                         chat.update(generation.usage_info(usage))
-                session.sessionManager.appendCustomEntry(USAGE, {"requests": reports})
+                session.sessionManager.appendCustomEntry(USAGE, {
+                    "requests": reports,
+                    "trace": _trace_usage(session.sessionManager.getSessionId()),
+                })
             stop = read_field(last, "stopReason")
             if stop == "error":
                 return "completed", "模型请求失败，请检查网络、凭据与模型设置。"

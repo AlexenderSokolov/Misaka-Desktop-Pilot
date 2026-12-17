@@ -9,6 +9,7 @@ import {
 } from 'react'
 import { cache, api, url, useGet, err } from '../api'
 import { credentialInDraft } from '../recovery'
+import { tr, useLocale } from '../locale'
 
 type Row = { revision: number; value: string; conflict?: boolean }
 type Snapshot = Record<string, Row>
@@ -87,7 +88,7 @@ export class Copies {
     this.busy.add(key)
     this.dirty.delete(key)
     try {
-      if (credentialInDraft(sent)) throw Error('可能含有密钥，移除后重试。')
+      if (credentialInDraft(sent)) throw Error(tr('可能含有密钥，移除后重试。'))
       const response = await api.post<Row & { retained?: Snapshot }>(this.path, {
         slot: key,
         base: row.revision,
@@ -110,8 +111,8 @@ export class Copies {
           fork,
           reason:
             saved && Object.keys(saved).length === 2
-              ? '另一窗口已更改此项。已分别保留两份稿件，可在正文中取回冲突副本。'
-              : '另一窗口已更改此项。你的修改保留在当前窗口。',
+              ? tr('另一窗口已更改此项。已分别保留两份稿件，可在正文中取回冲突副本。')
+              : tr('另一窗口已更改此项。你的修改保留在当前窗口。'),
         })
         this.dirty.add(key)
       } else {
@@ -140,7 +141,7 @@ const Context = createContext(new Copies('', {}, () => {}))
 export const useCopies = () => useContext(Context)
 
 function bodyOf(value: string) {
-  if (credentialInDraft(value)) return '可能含有密钥，已隐藏。'
+  if (credentialInDraft(value)) return tr('可能含有密钥，已隐藏。')
   try {
     const copy = JSON.parse(value)
     if (typeof copy === 'string') return copy
@@ -158,6 +159,7 @@ export function VersionChanges({
   after: string
   conflict?: boolean
 }) {
+  useLocale()
   const left = before.split('\n'),
     right = after.split('\n')
   let start = 0,
@@ -167,15 +169,15 @@ export function VersionChanges({
     tail++
   return (
     <details>
-      <summary>{conflict ? '只看稿件差异' : '与上一版对照'}</summary>
+      <summary>{conflict ? tr('只看稿件差异') : tr('与上一版对照')}</summary>
       {before === after && conflict ? (
-        <p>正文相同，请对照核对意见和所选版本。</p>
+        <p>{tr('正文相同，请对照核对意见和所选版本。')}</p>
       ) : (
         <>
-          <h4>{conflict ? '另一份稿件' : '原文'}</h4>
-          <p className="desk-quote">{left.slice(start, left.length - tail).join('\n') || '（空）'}</p>
-          <h4>{conflict ? '本窗口修改' : '修改后'}</h4>
-          <p className="desk-quote">{right.slice(start, right.length - tail).join('\n') || '（空）'}</p>
+          <h4>{conflict ? tr('另一份稿件') : tr('修改前')}</h4>
+          <p className="desk-quote">{left.slice(start, left.length - tail).join('\n') || tr('（空）')}</p>
+          <h4>{conflict ? tr('本窗口修改') : tr('修改后')}</h4>
+          <p className="desk-quote">{right.slice(start, right.length - tail).join('\n') || tr('（空）')}</p>
         </>
       )}
     </details>
@@ -194,6 +196,7 @@ export function useCopy<T>(key: string, initial: T) {
   return [value, change] as const
 }
 function Store({ path, data, children }: { path: string; data: Snapshot; children: ReactNode }) {
+  useLocale()
   const [problems, report] = useState<Collision[]>([])
   const [store] = useState(() => outstanding.get(path) ?? new Copies(path, data, report))
   useEffect(() => store.subscribe(report), [store])
@@ -201,26 +204,26 @@ function Store({ path, data, children }: { path: string; data: Snapshot; childre
     <Context.Provider value={store}>
       {problems.map(({ slot, reason, remote }) => (
         <div role="alert" className="desk-warning" key={slot}>
-          暂存未完成 · {reason}
+          {tr('暂存未完成 · {reason}').replace('{reason}', reason)}
           {remote.conflict && slot.startsWith('writing:') && (
             <VersionChanges before={bodyOf(remote.value)} after={bodyOf(store.rows[slot].value)} conflict />
           )}
           <details>
-            <summary>查看本窗口的修改</summary>
+            <summary>{tr('查看本窗口的修改')}</summary>
             <pre style={{ whiteSpace: 'pre-wrap' }}>
-              {credentialInDraft(store.rows[slot].value) ? '可能含有密钥，已隐藏。' : store.rows[slot].value}
+              {credentialInDraft(store.rows[slot].value) ? tr('可能含有密钥，已隐藏。') : store.rows[slot].value}
             </pre>
           </details>
           {remote.value && (
             <details>
-              <summary>对照其他窗口的内容</summary>
+              <summary>{tr('对照其他窗口的内容')}</summary>
               <pre style={{ whiteSpace: 'pre-wrap' }}>
-                {credentialInDraft(remote.value) ? '可能含有密钥，已隐藏。' : remote.value}
+                {credentialInDraft(remote.value) ? tr('可能含有密钥，已隐藏。') : remote.value}
               </pre>
             </details>
           )}
           <button className="secondary" onClick={() => store.retry(slot, true)}>
-            {remote.conflict ? '用我的修改替换暂存' : '重试暂存'}
+            {remote.conflict ? tr('用我的修改替换暂存') : tr('重试暂存')}
           </button>
         </div>
       ))}
@@ -237,6 +240,7 @@ export function PrivateCopies({
   enabled: boolean
   children: ReactNode
 }) {
+  useLocale()
   const path = copiesPath(w)
   const q = useGet<Snapshot>(path, enabled)
   if (!enabled) return <>{children}</>
@@ -249,10 +253,10 @@ export function PrivateCopies({
   if (!q.data)
     return q.error ? (
       <button className="secondary" onClick={() => q.refetch()}>
-        暂存读取失败，重新连接
+        {tr('暂存读取失败，重新连接')}
       </button>
     ) : (
-      <p>正在恢复本机草稿…</p>
+      <p>{tr('正在恢复本机草稿…')}</p>
     )
   return (
     <Store key={w} path={path} data={q.data}>

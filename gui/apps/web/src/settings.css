@@ -225,7 +225,7 @@ dialog:has(.prefs-center) .dialog-title {
   font-size: 1.45rem;
 }
 :root[data-reading-font='sans'] .desk-leaf p {
-  font-family: 'Geist Variable', 'Noto Sans SC Variable', sans-serif;
+  font-family: var(--font-sans);
 }
 :root[data-text-width='compact'] .desk-leaf {
   padding-inline: 13%;

@@ -1,4 +1,5 @@
 import { ServiceError, type Message, type Receipt } from './api'
+import { tr } from './locale'
 export interface StateBridge {
   loadState(): Promise<Record<string, string>>
   saveState(key: string, value: string): Promise<void>
@@ -43,7 +44,7 @@ export async function flushState() {
   if (!bridge) return
   await Promise.all([...new Set([...timers.keys(), ...unsaved])].map(flush))
   await Promise.all([...saving])
-  if (unsaved.size || timers.size) throw new Error('草稿仍未写入，已暂停更新。')
+  if (unsaved.size || timers.size) throw new Error(tr('草稿仍未写入，已暂停更新。'))
 }
 if (typeof window !== 'undefined') {
   window.addEventListener('misaka:flush-before-update', () => {

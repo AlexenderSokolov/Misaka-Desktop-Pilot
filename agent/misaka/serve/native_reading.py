@@ -33,6 +33,7 @@ class Operation(_Fields):
     method: Identifier
     nodeId: Node
     question: str = Field(default="", max_length=4000)
+    focus: str = Field(default="", max_length=4000)
     using: list[Node] = Field(default_factory=list, max_length=8)
     lenses: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(
         default_factory=list, max_length=4

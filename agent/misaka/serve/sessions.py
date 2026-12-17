@@ -422,6 +422,8 @@ async def _receipt(request):
             if hasattr(module, "get_research_receipt"):
                 result = await module.get_research_receipt(request)
                 break
+    if result and result.get("actionReceipt"):
+        result = {key: value for key, value in result.items() if key != "actionReceipt"}
     return JSONResponse(result or {"requestId": request.path_params["requestId"], "status": "unknown"})
 
 

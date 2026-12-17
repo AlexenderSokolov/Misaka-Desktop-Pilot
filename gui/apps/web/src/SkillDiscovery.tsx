@@ -40,23 +40,24 @@ type Release = Entry & {
   files: string[]
   texts: Record<string, string>
 }
-const tools: Record<string, string> = {
-  'documents.read': '读项目原文',
-  'citation.lookup': '核对 DOI',
-  'literature.search': '查公开文献',
-  'zotero.read': '读 Zotero',
-  'zotero.create': '新建 Zotero 条目',
-  'zotero.note': '新建 Zotero 笔记',
-  'table.calculate': '本地复算',
-  'files.export': '项目内另存',
+const tools: Record<string, () => string> = {
+  'documents.read': () => tr('读项目原文'),
+  'citation.lookup': () => tr('核对 DOI'),
+  'literature.search': () => tr('查公开文献'),
+  'zotero.read': () => tr('读 Zotero'),
+  'zotero.create': () => tr('新建 Zotero 条目'),
+  'zotero.note': () => tr('新建 Zotero 笔记'),
+  'table.calculate': () => tr('本地复算'),
+  'files.export': () => tr('项目内另存'),
 }
-const names = (keys: string[]) => keys.map((k) => tools[k] || k).join('、') || '仅文字指导'
+const names = (keys: string[]) => keys.map((k) => tools[k]?.() || k).join(tr('、')) || tr('仅文字指导')
 const short = (v: string) => v.slice(0, 10)
 type Props = {
   w: string
   path: string
   data: Catalog
   tab: string
+  tabLabel: string
   installed?: string
   onSelect: (id: string) => void
 }
@@ -68,15 +69,22 @@ type PreviewRequest =
 const blank: Build = { title: '', instruction: '', tools: [] }
 
 function fromStudy(r: DeskRun): string {
-  const sequence: Record<string, string> = {
-    cold: '分别核读原文，独立记录解释及疑点。',
-    evidence: '逐项定位出处、原句和适用范围。',
-    counter: '主动寻找相反解释和不符合条件的样本。',
-    draft: '分段起草并标注关键依据。',
-    review: '对照原文复查主张、计算及遗漏。',
-    final: '核对引文，区分可证实的判断与尚未解决的问题。',
+  const sequence: Record<string, () => string> = {
+    cold: () => tr('分别核读原文，独立记录解释及疑点。'),
+    evidence: () => tr('逐项定位出处、原句和适用范围。'),
+    counter: () => tr('主动寻找相反解释和不符合条件的样本。'),
+    draft: () => tr('分段起草并标注关键依据。'),
+    review: () => tr('对照原文复查主张、计算及遗漏。'),
+    final: () => tr('核对引文，区分可证实的判断与尚未解决的问题。'),
   }
-  return [...new Set((r.stages || []).map((s) => sequence[s.kind]).filter(Boolean))]
+  return [
+    ...new Set(
+      (r.stages || []).flatMap((s) => {
+        const text = sequence[s.kind]?.()
+        return text ? [text] : []
+      }),
+    ),
+  ]
     .map((s, i) => String(i + 1) + '. ' + s)
     .join('\n')
 }
@@ -97,12 +105,14 @@ function Composer({
     []
   return (
     <div className="skill-form">
-      <h3>从工作中整理私人方法</h3>
+      <h3>{tr('从工作中整理私人方法')}</h3>
       <p className="hint">
-        只提取步骤顺序。不会复制问题、姓名、正文、批注或历史授权。写入的指导将随选中的研究步骤发送，请先检查私人信息。
+        {tr(
+          '只提取步骤顺序。不会复制问题、姓名、正文、批注或历史授权。写入的指导将随选中的研究步骤发送，请先检查私人信息。',
+        )}
       </p>
       <label>
-        参考项目内的研究
+        {tr('参考项目内的研究')}
         <select
           defaultValue=""
           onChange={(e) => {
@@ -123,7 +133,7 @@ function Composer({
         <input
           maxLength={90}
           value={form.title}
-          placeholder="例如，核对访谈中的时间线"
+          placeholder={tr('例如，核对访谈中的时间线')}
           onChange={(e) => edit({ ...form, title: e.target.value })}
         />
       </label>
@@ -137,7 +147,7 @@ function Composer({
         />
       </label>
       <details>
-        <summary>需要的工具 · {names(form.tools)}</summary>
+        <summary>{tr('需要的工具 · {tools}').replace('{tools}', names(form.tools))}</summary>
         <div className="market-grid">
           {Object.entries(tools).map(([key, label]) => (
             <label className="market-selector" key={key}>
@@ -151,12 +161,12 @@ function Composer({
                   })
                 }
               />
-              {label}
+              {label()}
             </label>
           ))}
         </div>
       </details>
-      <p className="hint">同名方法会先预览修订版，确认更新后才切换。</p>
+      <p className="hint">{tr('同名方法会先预览修订版，确认更新后才切换。')}</p>
       <button className="primary" disabled={!form.title.trim() || !form.instruction.trim()} onClick={submit}>
         {tr('预览私人方法')}
       </button>
@@ -224,7 +234,7 @@ function Preview({
       </div>
       <p>{current.result}</p>
       <p>
-        <b>{tr('来源')}</b>　{current.repo || '本项目'}
+        <b>{tr('来源')}</b>　{current.repo || tr('本项目')}
         {current.folder && ' / ' + current.folder}　·　{current.author}　·　{current.license}
       </p>
       {current.location && (
@@ -234,7 +244,7 @@ function Preview({
       )}
       {Object.entries(current.licenseFiles || {}).map(([name, body]) => (
         <details key={name}>
-          <summary>方法授权与署名 · {name}</summary>
+          <summary>{tr('方法授权与署名 · {name}').replace('{name}', name)}</summary>
           <pre>{body}</pre>
         </details>
       ))}
@@ -247,26 +257,26 @@ function Preview({
         <b>{tr('工具依赖')}</b>　{names(current.requires)}
       </p>
       <p className="hint">
-        仅供指定成员的正式研究阶段使用。外部查询须预览，每次写入都需确认。方法和参考资料会占用上下文，工具往返可能增加请求。
+        {tr(
+          '仅供指定成员的正式研究阶段使用。外部查询须预览，每次写入都需确认。方法和参考资料会占用上下文，工具往返可能增加请求。',
+        )}
       </p>
       {previous && !same && (
         <div className="market-sample">
-          <b>
-            与当前版本 {short(previous.version)} {tr('对照')}
-          </b>
+          <b>{tr('与当前版本 {version} 对照').replace('{version}', short(previous.version))}</b>
           <p>
-            {tr('变更文件')}　{changed?.join('、') || '文件内容相同'}
+            {tr('变更文件')}　{changed?.join(tr('、')) || tr('文件内容相同')}
           </p>
           <p>
-            {tr('新增权限')}　{added.length ? names(added) : '无'}
+            {tr('新增权限')}　{added.length ? names(added) : tr('无')}
           </p>
-          <p>已批准研究继续使用原版本。更新后，新研究需按新版核对工具绑定。</p>
+          <p>{tr('已批准研究继续使用原版本。更新后，新研究需按新版核对工具绑定。')}</p>
         </div>
       )}
       {current.files.map((file) => (
         <details key={file} open={file === 'SKILL.md'}>
           <summary>
-            {file} · {current.texts[file].length.toLocaleString()} 字符
+            {file} · {tr('{count} 字符').replace('{count}', current.texts[file].length.toLocaleString())}
           </summary>
           {previous && changed?.includes(file) && previous.texts[file] && (
             <>
@@ -279,7 +289,7 @@ function Preview({
         </details>
       ))}
       <details>
-        <summary>来源版本与内容摘要</summary>
+        <summary>{tr('来源版本与内容摘要')}</summary>
         <p className="hint">{current.version}</p>
         <p className="hint">SHA-256 · {current.digest}</p>
       </details>
@@ -296,13 +306,13 @@ function Preview({
       ) : (
         <>
           <p>
-            <ShieldCheck size={16} /> 文字检查通过。请核对指令、依赖、许可和适用范围。
+            <ShieldCheck size={16} /> {tr('文字检查通过。请核对指令、依赖、许可和适用范围。')}
           </p>
           {!!current.requires.length && (
             <ToolBindings w={w} skillId={current.id} digest={current.digest} requires={current.requires} />
           )}
           {same ? (
-            <p className="market-sample">与本项目当前版本一致。</p>
+            <p className="market-sample">{tr('与本项目当前版本一致。')}</p>
           ) : (
             <>
               <label className="market-selector">
@@ -310,9 +320,11 @@ function Preview({
                 {tr('我已核对来源、内容、许可和工具权限，允许在本项目中使用。')}
               </label>
               <button className="primary" disabled={pending || !allowed} onClick={install}>
-                {rollback ? '确认回退' : previous ? '确认更新' : '确认安装到本项目'}
+                {rollback ? tr('确认回退') : previous ? tr('确认更新') : tr('确认安装到本项目')}
               </button>
-              {!previous && <p className="hint">首次安装后需另行启用。安装或绑定不会自动开始研究。</p>}
+              {!previous && (
+                <p className="hint">{tr('首次安装后需另行启用。安装或绑定不会自动开始研究。')}</p>
+              )}
             </>
           )}
         </>
@@ -326,6 +338,7 @@ export function SkillDiscovery({
   path,
   data,
   tab,
+  tabLabel,
   installed,
   onSelect,
   feed,
@@ -343,8 +356,8 @@ export function SkillDiscovery({
   const [interests, interest] = useState(rec?.settings.interests.join('、') || '')
   const seq = useRef(0)
   const term = query.trim()
-  const local = tab === '私人方法'
-  const home = tab === '发现'
+  const local = tab === 'personal'
+  const home = tab === 'discover'
   const online = !!rec?.online
   const loaded = installed ? data.catalog.find((c) => c.id === installed) : null
   const prefs = rec?.settings
@@ -365,7 +378,7 @@ export function SkillDiscovery({
     }
   }
   useEffect(() => {
-    if (tab !== 'GitHub 技能' || installed) return
+    if (tab !== 'github' || installed) return
     const ticket = seq.current
     const timer = setTimeout(() => {
       if (ticket === seq.current) void lookup(false)
@@ -445,7 +458,7 @@ export function SkillDiscovery({
             }}
             disabled={pending}
           >
-            ‹ 返回{loaded ? '已安装方法' : tab}
+            {tr('‹ 返回{target}').replace('{target}', loaded ? tr('已安装方法') : tabLabel)}
           </button>
           <Preview
             current={current}
@@ -463,7 +476,7 @@ export function SkillDiscovery({
             className="secondary"
             onClick={() => void inspect({ id: loaded.id, version: data.installed[loaded.id].version })}
           >
-            查看已安装内容
+            {tr('查看已安装内容')}
           </button>
           {data.installed[loaded.id].previous && (
             <button
@@ -480,7 +493,7 @@ export function SkillDiscovery({
               disabled={!online || pending}
               onClick={() => void inspect({ location: loaded.location! })}
             >
-              检查 GitHub 更新
+              {tr('检查 GitHub 更新')}
             </button>
           )}
         </div>
@@ -506,9 +519,9 @@ export function SkillDiscovery({
                   <Search size={18} />
                   <input
                     type="search"
-                    aria-label="搜索 GitHub 技能"
+                    aria-label={tr('搜索 GitHub 技能')}
                     maxLength={220}
-                    placeholder="搜索方法、学科，或粘贴 GitHub 链接"
+                    placeholder={tr('搜索方法、学科，或粘贴 GitHub 链接')}
                     value={query}
                     onChange={(e) => {
                       search(e.target.value)
@@ -520,7 +533,7 @@ export function SkillDiscovery({
                   />
                 </div>
                 <button type="submit" className="primary" disabled={!term || pending}>
-                  {online ? '搜索 GitHub' : '搜索本机'}
+                  {online ? tr('搜索 GitHub') : tr('搜索本机')}
                 </button>
                 <button
                   type="button"
@@ -533,11 +546,13 @@ export function SkillDiscovery({
               </form>
               <p className="hint">
                 {online
-                  ? '输入时只查本机。提交搜索会将输入的关键词发给 GitHub，检查链接只读取指定公开仓库。'
-                  : '本项目仅查本机目录和已缓存版本。'}
+                  ? tr('输入时只查本机。提交搜索会将输入的关键词发给 GitHub，检查链接只读取指定公开仓库。')
+                  : tr('本项目仅查本机目录和已缓存版本。')}
               </p>
               {res?.remoteCount !== undefined && (
-                <small>GitHub 返回 {res.remoteCount} 项 · 已合并本机命中</small>
+                <small>
+                  {tr('GitHub 返回 {count} 项 · 已合并本机命中').replace('{count}', String(res.remoteCount))}
+                </small>
               )}
               <details>
                 <summary>{tr('推荐与偏好')}</summary>
@@ -548,12 +563,12 @@ export function SkillDiscovery({
                     disabled={busy}
                     onChange={(e) => filters({ enabled: e.target.checked })}
                   />
-                  打开市场时刷新公共推荐（每天最多一次）
+                  {tr('打开市场时刷新公共推荐（每天最多一次）')}
                 </label>
                 <label>
-                  优先学科和方法
+                  {tr('优先学科和方法')}
                   <input
-                    placeholder="例如，历史、质性研究"
+                    placeholder={tr('例如，历史、质性研究')}
                     value={interests}
                     onChange={(e) => interest(e.target.value)}
                   />
@@ -575,7 +590,7 @@ export function SkillDiscovery({
                   </button>
                   {!!prefs?.hidden.length && (
                     <button className="text-btn" disabled={busy} onClick={() => filters({ hidden: [] })}>
-                      {tr('恢复已隐藏的')} {prefs.hidden.length} 项
+                      {tr('恢复已隐藏的 {count} 项').replace('{count}', String(prefs.hidden.length))}
                     </button>
                   )}
                   {online && prefs?.enabled && (
@@ -584,7 +599,7 @@ export function SkillDiscovery({
                       disabled={busy}
                       onClick={() => void sync('discover', { refresh: true })}
                     >
-                      立即刷新公共目录
+                      {tr('立即刷新公共目录')}
                     </button>
                   )}
                 </div>
@@ -594,13 +609,15 @@ export function SkillDiscovery({
           {(!home || prefs?.enabled) && (
             <div className="market-heading">
               <Github />
-              <h3>{entries ? '选择仓库内的技能' : home ? '人文社科 · GitHub 推荐' : '公开技能目录'}</h3>
+              <h3>
+                {entries ? tr('选择仓库内的技能') : home ? tr('人文社科 · GitHub 推荐') : tr('公开技能目录')}
+              </h3>
               <small>
                 {busy
-                  ? '正在更新推荐…'
+                  ? tr('正在更新推荐…')
                   : rec?.refreshed
-                    ? '上次更新 ' + new Date(rec.refreshed).toLocaleString()
-                    : '随应用附带的索引'}
+                    ? tr('上次更新 {time}').replace('{time}', new Date(rec.refreshed).toLocaleString())
+                    : tr('随应用附带的索引')}
               </small>
             </div>
           )}
@@ -620,7 +637,10 @@ export function SkillDiscovery({
           )}
           {!!warning && (
             <small>
-              {warning} {retry ? '可在 ' + new Date(retry).toLocaleTimeString() + ' 后重试。' : ''}
+              {warning}{' '}
+              {retry
+                ? tr('可在 {time} 后重试。').replace('{time}', new Date(retry).toLocaleTimeString())
+                : ''}
             </small>
           )}
           {entries && (
@@ -632,7 +652,13 @@ export function SkillDiscovery({
             {list.map((v) => (
               <article key={v.id} className="market-card">
                 <small>
-                  {v.category} · {v.license ? (v.cached ? '方法许可 ' : '仓库标记 ') + v.license : '许可待核'}{' '}
+                  {v.category} ·{' '}
+                  {v.license
+                    ? tr(v.cached ? '方法许可 {license}' : '仓库标记 {license}').replace(
+                        '{license}',
+                        v.license,
+                      )
+                    : tr('许可待核')}{' '}
                   {v.stars != null ? ' · ★ ' + v.stars : ''}
                 </small>
                 <b>{v.title}</b>
@@ -648,7 +674,7 @@ export function SkillDiscovery({
                       disabled={pending}
                       onClick={() => void inspect({ location: v.location })}
                     >
-                      查看方法与依赖 <ChevronRight size={14} />
+                      {tr('查看方法与依赖')} <ChevronRight size={14} />
                     </button>
                   )}
                   {v.cached && (
@@ -660,25 +686,25 @@ export function SkillDiscovery({
                       {tr('本机预览')} {short(v.cached)}
                     </button>
                   )}
-                  {!online && !v.cached && <small>离线 · 仅有目录说明</small>}
+                  {!online && !v.cached && <small>{tr('离线 · 仅有目录说明')}</small>}
                 </div>
                 {home && (
                   <details>
                     <summary>{tr('减少此类推荐')}</summary>
                     <div className="market-buttons">
                       {[
-                        [v.id, '此方法'],
-                        [v.repo, '该仓库'],
-                        [v.repo.split('/')[0], '该作者'],
-                      ].map(([k, t]) => (
+                        { key: v.id, label: tr('此方法') },
+                        { key: v.repo, label: tr('该仓库') },
+                        { key: v.repo.split('/')[0], label: tr('该作者') },
+                      ].map(({ key, label }) => (
                         <button
-                          key={k}
+                          key={key}
                           className="text-btn"
                           disabled={busy}
-                          onClick={() => filters({ hidden: [...new Set([...(prefs?.hidden || []), k])] })}
+                          onClick={() => filters({ hidden: [...new Set([...(prefs?.hidden || []), key])] })}
                         >
                           {tr('隐藏')}
-                          {t}
+                          {label}
                         </button>
                       ))}
                     </div>
@@ -688,11 +714,11 @@ export function SkillDiscovery({
             ))}
           </div>
           {!home && res && !list.length && !pending && (
-            <p className="hint">未找到匹配项，可尝试中文别名、英文关键词或仓库目录链接。</p>
+            <p className="hint">{tr('未找到匹配项，可尝试中文别名、英文关键词或仓库目录链接。')}</p>
           )}
         </>
       )}
-      {pending && <p role="status">正在核对版本和依赖…</p>}
+      {pending && <p role="status">{tr('正在核对版本和依赖…')}</p>}
       {!!notice && <p role="alert">{notice}</p>}
     </section>
   )

@@ -8,6 +8,7 @@ import {
   Boxes,
   BrainCircuit,
   FolderOpen,
+  Gauge,
   HardDrive,
   KeyRound,
   Palette,
@@ -24,16 +25,20 @@ import { Alert, Dialog, ModelPane, Settings } from './Panels'
 import { deskPath, type DeskRun } from './desk/service'
 import { CompatibleService, GenerationFields } from './GenerationControls'
 import { HistoryImport } from './HistoryImport'
+import { LcmCenter } from './LcmCenter'
 import './settings.css'
 
 type Props = ComponentProps<typeof Settings> & {
   modelPresets?: boolean
   chatgptLogin?: boolean
-  firstSection?: Section
+  lcm?: boolean
+  online?: boolean
+  initialSessionId?: string
+  firstSection?: 'models' | 'team' | 'data' | 'lcm'
   workspaceId: string
   projectName: string
   capable: boolean
-  onMarketplace: () => void
+  onMarketplace: (section?: 'skills') => void
   onAppearance: () => void
   onTutorial: () => void
 }
@@ -49,20 +54,23 @@ const categories = [
   ],
   ['研究偏好', SlidersHorizontal, '精简 深度 研究 复核 独立 初读'],
   ['用量与预算', Wallet, '费用 成本 限额 上限 调用 提醒 余额 token'],
+  ['上下文与用量', Gauge, 'LCM 维护 备份 恢复 用量 trace 缓存 推理 检索 引用 压缩 费用'],
   ['成员与协作', Users, '总管 角色 Sister 添加 专长 模型 摘要 独立初读 复核'],
   ['材料与隐私', ShieldCheck, '本机 资料 授权 外发 批注 OCR 私注 指定本机模型'],
   ['阅读与写作', BookOpen, '阅读器 字体 排版 字号 草稿 自动保存 Word'],
-  ['插件与连接', Boxes, '市场 方法 安装 Zotero 插件'],
+  ['插件与连接', Boxes, '市场 方法 安装 Zotero 插件 Web MCP 多账户 提供者 连接'],
   ['上下文与记忆', BrainCircuit, '上下文 术语 召回 历史 记忆'],
   ['数据与维护', HardDrive, '目录 版本 诊断 修复 备份 恢复 升级 迁移 会话 导入 历史'],
   ['外观与快捷键', Palette, '主题 外观 颜色 键盘 发送 快捷键'],
 ] as const
+const lcmSection = categories[4][0]
 
 export function workspaceSetup(w: string, capable: boolean) {
   return capable ? paths.setup + (w ? '?workspaceId=' + url(w) : '?scope=desktop') : paths.setup
 }
 
 export function useWorkspacePreferences(value?: PreferenceValues) {
+  const language = useLocale()
   useEffect(() => {
     if (!value?.notify) return
     const original = document.title
@@ -81,13 +89,13 @@ export function useWorkspacePreferences(value?: PreferenceValues) {
         const key = path + '/' + run.id
         const alert =
           run.status === 'interrupted'
-            ? '研究中断'
+            ? tr('研究中断')
             : run.status === 'limited'
-              ? '有稿件待核'
+              ? tr('有稿件待核')
               : run.status === 'done'
-                ? '研究已完成'
+                ? tr('研究已完成')
                 : run.status === 'running' && run.limit - run.used <= value.warnRemaining
-                  ? '研究额度将用尽'
+                  ? tr('研究额度将用尽')
                   : ''
         if (!document.hasFocus() && alert && last.has(key) && last.get(key) !== alert)
           document.title = alert + ' · ' + original
@@ -100,7 +108,7 @@ export function useWorkspacePreferences(value?: PreferenceValues) {
       window.removeEventListener('focus', clear)
       clear()
     }
-  }, [value?.notify, value?.warnRemaining])
+  }, [value?.notify, value?.warnRemaining, language])
   useEffect(() => {
     const root = document.documentElement.dataset
     root.readingSize = value?.readingSize ?? 'regular'
@@ -124,22 +132,26 @@ function Usage({ wid }: { wid: string }) {
   const total = confirmed.reduce((sum, r) => sum + (r.tokens ?? 0), 0)
   return (
     <div className="prefs-info">
-      <strong>本项目 · 可见的研究记录</strong>
+      <strong>{tr('本项目 · 可见的研究记录')}</strong>
       {error ? (
         <Alert text={err(error)} />
       ) : data ? (
         <>
           <p>
-            {runs.length} 项研究 · {receipts.length} 次调用记录
+            {tr('{runs} 项研究 · {receipts} 次调用记录')
+              .replace('{runs}', String(runs.length))
+              .replace('{receipts}', String(receipts.length))}
           </p>
           <p>
-            {confirmed.length ? '已报告 ' + total.toLocaleString() + ' tokens' : '暂无已报告用量'} ·{' '}
-            {receipts.length - confirmed.length} 次用量未知
+            {confirmed.length
+              ? tr('已报告 {count} tokens').replace('{count}', total.toLocaleString())
+              : tr('暂无已报告用量')}{' '}
+            · {tr('{count} 次用量未知').replace('{count}', String(receipts.length - confirmed.length))}
           </p>
-          <p>不含本机演示、普通对话及旧工作流。费用以服务方账单为准。</p>
+          <p>{tr('不含本机演示、普通对话及旧工作流。费用以服务方账单为准。')}</p>
         </>
       ) : (
-        <p>正在核对用量…</p>
+        <p>{tr('正在核对用量…')}</p>
       )}
     </div>
   )
@@ -164,15 +176,18 @@ function DataTools({ setup, reload }: { setup: Setup; reload: () => Promise<void
   return (
     <>
       <p className="explain">
-        {tr('当前连接')}
-        {desktop ? '桌面端内置服务' : '本机服务'}，接口
-        v1。独立启动的浏览器版与桌面安装版可使用不同的数据目录。
+        {tr('当前连接{service}，接口 v1。独立启动的浏览器版与桌面安装版可使用不同的数据目录。').replace(
+          '{service}',
+          desktop ? tr('桌面端内置服务') : tr('本机服务'),
+        )}
       </p>
       {desktop?.maintenance && (
         <div className="prefs-actions">
           <button
             className="secondary"
-            onClick={() => void desktop.maintenance?.('directory').catch(() => show('无法打开数据目录。'))}
+            onClick={() =>
+              void desktop.maintenance?.('directory').catch(() => show(tr('无法打开数据目录。')))
+            }
           >
             <FolderOpen />
             {tr('本机数据目录')}
@@ -180,7 +195,7 @@ function DataTools({ setup, reload }: { setup: Setup; reload: () => Promise<void
           <button
             className="secondary"
             onClick={() =>
-              void desktop.maintenance?.('backup').catch(() => show('暂时无法备份，请先保存工作。'))
+              void desktop.maintenance?.('backup').catch(() => show(tr('暂时无法备份，请先保存工作。')))
             }
           >
             {tr('创建备份')}
@@ -188,7 +203,7 @@ function DataTools({ setup, reload }: { setup: Setup; reload: () => Promise<void
           <button
             className="secondary"
             onClick={() =>
-              void desktop.maintenance?.('restore').catch(() => show('暂时无法恢复，请检查备份。'))
+              void desktop.maintenance?.('restore').catch(() => show(tr('暂时无法恢复，请检查备份。')))
             }
           >
             {tr('恢复备份')}
@@ -196,7 +211,7 @@ function DataTools({ setup, reload }: { setup: Setup; reload: () => Promise<void
         </div>
       )}
       <p className="hint">
-        桌面备份包含内置项目、本机偏好和私注。外部项目目录中的原件需另外备份。系统凭据与本机账户关联。
+        {tr('桌面备份包含内置项目、本机偏好和私注。外部项目目录中的原件需另外备份。系统凭据与本机账户关联。')}
       </p>
       <h4>{tr('本机诊断')}</h4>
       <pre>{diagnostic}</pre>
@@ -205,8 +220,8 @@ function DataTools({ setup, reload }: { setup: Setup; reload: () => Promise<void
           className="secondary"
           onClick={() =>
             void reload().then(
-              () => show('本机服务已响应。'),
-              () => show('无法连接服务，请重开工作台。'),
+              () => show(tr('本机服务已响应。')),
+              () => show(tr('无法连接服务，请重开工作台。')),
             )
           }
         >
@@ -216,8 +231,8 @@ function DataTools({ setup, reload }: { setup: Setup; reload: () => Promise<void
           className="text-btn"
           onClick={() =>
             void navigator.clipboard.writeText(diagnostic).then(
-              () => show('已复制上方诊断信息。'),
-              () => show('请手动选择上方诊断信息。'),
+              () => show(tr('已复制上方诊断信息。')),
+              () => show(tr('请手动选择上方诊断信息。')),
             )
           }
         >
@@ -241,7 +256,7 @@ function AddMember({ reload }: { reload: () => Promise<void> }) {
       await api.post('/setup/sister', { specialty: value.trim() })
       await reload()
       set('')
-      message('已创建常驻协作者，默认跟随当前模型。')
+      message(tr('已创建常驻协作者，默认跟随当前模型。'))
     } catch (e) {
       message(err(e))
     } finally {
@@ -250,12 +265,12 @@ function AddMember({ reload }: { reload: () => Promise<void> }) {
   }
   return (
     <details>
-      <summary>添加常驻协作者</summary>
+      <summary>{tr('添加常驻协作者')}</summary>
       <label>
         {tr('研究专长')}
         <input
           maxLength={256}
-          placeholder="如史料考证与年代校勘"
+          placeholder={tr('如史料考证与年代校勘')}
           value={value}
           onChange={(e) => set(e.target.value)}
         />
@@ -281,6 +296,9 @@ export function SettingsCenter(props: Props) {
 function Center({
   modelPresets,
   chatgptLogin,
+  lcm,
+  online,
+  initialSessionId,
   firstSection,
   setup,
   close,
@@ -296,7 +314,15 @@ function Center({
   const global = useGet<Setup>(paths.setup, true)
   const [newProvider, chooseProvider] = useState('')
   const language = useLocale()
-  const [section, select] = useState<Section>(firstSection || '模型与服务')
+  const [section, select] = useState<Section>(
+    firstSection === 'team'
+      ? categories[5][0]
+      : firstSection === 'data'
+        ? categories[10][0]
+        : firstSection === 'lcm'
+          ? categories[4][0]
+          : categories[1][0],
+  )
   const [query, search] = useState('')
   const visible = categories.filter(([title, , words]) =>
     query
@@ -318,7 +344,7 @@ function Center({
     [setup.providers],
   )
   const inherited = scope === 'project' ? scopes?.app.values : {}
-  const canSwitch = () => !busy && (!draft || window.confirm('此范围的修改尚未保存，放弃这些修改？'))
+  const canSwitch = () => !busy && (!draft || window.confirm(tr('此范围的修改尚未保存，放弃这些修改？')))
   function change(fields: Overrides) {
     if (!scopes) return
     warn('')
@@ -338,9 +364,9 @@ function Center({
             </button>
           </>
         ) : inherited?.[key] !== undefined ? (
-          '继承应用设置'
+          tr('继承应用设置')
         ) : (
-          '系统默认'
+          tr('系统默认')
         )}
       </span>
     )
@@ -375,7 +401,7 @@ function Center({
           disabled={locked}
           onChange={(e) => change({ [key]: e.target.checked })}
         />
-        {tr(locked ? '由应用限制，项目不能放宽' : detail)}
+        {locked ? tr('由应用限制，项目不能放宽') : tr(detail)}
       </label>,
     )
   }
@@ -406,10 +432,10 @@ function Center({
       <label>
         {tr(title)}
         <select aria-label={tr(title)} value={value} onChange={(e) => update(e.target.value)}>
-          <option value="">跟随默认 · {fallback}</option>
+          <option value="">{tr('跟随默认 · {model}').replace('{model}', fallback)}</option>
           {value && !models.includes(value) && (
             <option value={value} disabled>
-              {value} · 未连接
+              {value} · {tr('未连接')}
             </option>
           )}
           {models.map((m) => (
@@ -427,7 +453,7 @@ function Center({
   async function save() {
     if (!draft || busy) return
     if (credentialInDraft(draft.values.terms ?? '')) {
-      warn('术语中可能包含密钥，请移除。')
+      warn(tr('术语中可能包含密钥，请移除。'))
       return
     }
     wait(true)
@@ -438,11 +464,11 @@ function Center({
         ...draft,
       })
       if (!updated.preferenceScopes || updated.preferenceScopes[scope].revision !== draft.revision + 1)
-        throw Error('设置已经变化，请重新检查。')
+        throw Error(tr('设置已经变化，请重新检查。'))
       cache.setQueryData([path], updated)
       edit(undefined)
       warn('')
-      notice(scope === 'project' ? '已保存项目设置' : '已保存应用设置')
+      notice(scope === 'project' ? tr('已保存项目设置') : tr('已保存应用设置'))
       await cache.invalidateQueries({
         predicate: (q) => typeof q.queryKey[0] === 'string' && q.queryKey[0].startsWith('/setup?'),
       })
@@ -483,12 +509,12 @@ function Center({
                 <p className="explain">
                   {tr('当前生效')}　{modelLabel(setup, setup.provider + '/' + setup.model)}
                 </p>
-                {modelChoice('本项目默认模型', values.model || '', setup.defaults || '', (v) =>
+                {modelChoice(tr('本项目默认模型'), values.model || '', setup.defaults || '', (v) =>
                   change({ model: v || undefined }),
                 )}
                 {source('model')}
                 <p className="hint">
-                  只显示已接入的模型。设置应用密钥时请切回“应用”。已有计划更换模型后需重新批准。
+                  {tr('只显示已接入的模型。设置应用密钥时请切回“应用”。已有计划更换模型后需重新批准。')}
                 </p>
                 <p className="explain">
                   {tr('研究总管')}　{modelLabel(setup, setup.coordinatorModel)}
@@ -499,14 +525,14 @@ function Center({
               ref &&
               field(
                 'generationSettings',
-                '模型生成参数 · ' + modelLabel(setup, ref),
+                tr('模型生成参数') + ' · ' + modelLabel(setup, ref),
                 <GenerationFields
                   caps={caps[ref]}
                   value={values.generationSettings}
                   inherited={inherited?.generationSettings}
                   onChange={(generationSettings) => change({ generationSettings })}
                 />,
-                '先保存默认模型，再调整对应参数。修改后已生成的研究计划须重新核对。',
+                tr('先保存默认模型，再调整对应参数。修改后已生成的研究计划须重新核对。'),
               )}
             {caps && scope === 'app' && (
               <CompatibleService setup={global.data ?? setup} reload={reload} select={chooseProvider} />
@@ -517,10 +543,15 @@ function Center({
       case '常规':
         return (
           <>
-            {toggle('openLast', '继续上次工作', true, '启动后回到最近的工作位置。查看不会启动研究。')}
-            {toggle('notify', '任务提醒', true, '窗口失去焦点时，在标题中提醒低额度、待核或中断的研究。')}
+            {toggle('openLast', tr('继续上次工作'), true, tr('启动后回到最近的工作位置。查看不会启动研究。'))}
+            {toggle(
+              'notify',
+              tr('任务提醒'),
+              true,
+              tr('窗口失去焦点时，在标题中提醒低额度、待核或中断的研究。'),
+            )}
             <p className="hint">
-              桌面端有任务时，关窗可选择留在后台、停止并退出或返回。可在右上角切换界面语言。
+              {tr('桌面端有任务时，关窗可选择留在后台、停止并退出或返回。可在右上角切换界面语言。')}
             </p>
             <button className="secondary" onClick={() => canSwitch() && onTutorial()}>
               {tr('打开互动教程')}
@@ -530,18 +561,20 @@ function Center({
       case '研究偏好':
         return (
           <>
-            {choice('mode', '新研究默认方式', 'standard', [
-              ['standard', '精简 · 总管可独立完成'],
-              ['deep', '深度 · 多人取证与复核'],
+            {choice('mode', tr('新研究默认方式'), 'standard', [
+              ['standard', tr('精简 · 总管可独立完成')],
+              ['deep', tr('深度 · 多人取证与复核')],
             ])}
             {toggle(
               'recommendIndependent',
-              '独立初读建议',
+              tr('独立初读建议'),
               true,
-              '深度研究面向全文且首批选材不完整时，使用已有席位推荐独立初读者。',
+              tr('深度研究面向全文且首批选材不完整时，使用已有席位推荐独立初读者。'),
             )}
             <p className="hint">
-              独立初读只看获准原文和中性主题。初读提交后再汇合。每次开工都可修改分工，旧研究按原计划执行。
+              {tr(
+                '独立初读只看获准原文和中性主题。初读提交后再汇合。每次开工都可修改分工，旧研究按原计划执行。',
+              )}
             </p>
           </>
         )
@@ -550,23 +583,26 @@ function Center({
           <>
             {field(
               'limit',
-              '每次研究的调用上限',
+              tr('每次研究的调用上限'),
               <input
                 type="number"
                 min={1}
                 max={5000}
-                aria-label="每次研究的调用上限"
+                aria-label={tr('每次研究的调用上限')}
                 value={values.limit ?? inherited?.limit ?? ''}
-                placeholder="首次开工时填写"
+                placeholder={tr('首次开工时填写')}
                 onChange={(e) => change({ limit: e.target.value ? Number(e.target.value) : undefined })}
               />,
-              '当前生效　' +
-                (effective.limit ? effective.limit + ' 次' : '开工时指定有限上限') +
-                '。应用、项目和本次计划取较低值。收尾与成员共用额度。',
+              tr('当前生效　{limit}。应用、项目和本次计划取较低值。收尾与成员共用额度。').replace(
+                '{limit}',
+                effective.limit
+                  ? tr('{count} 次').replace('{count}', String(effective.limit))
+                  : tr('开工时指定有限上限'),
+              ),
             )}
             {field(
               'warnRemaining',
-              '剩余额度提醒',
+              tr('剩余额度提醒'),
               <input
                 aria-label={tr('剩余额度提醒')}
                 type="number"
@@ -575,16 +611,29 @@ function Center({
                 value={values.warnRemaining ?? inherited?.warnRemaining ?? 1}
                 onChange={(e) => change({ warnRemaining: Number(e.target.value) })}
               />,
-              '剩余调用次数达到这一数值时提示。',
+              tr('剩余调用次数达到这一数值时提示。'),
             )}
             {w && <Usage wid={w} />}
           </>
+        )
+      case '上下文与用量':
+        return (
+          <LcmCenter
+            key={w}
+            workspaceId={w}
+            setup={setup}
+            available={!!lcm}
+            online={online}
+            localOnly={effective.localOnly}
+            allowedLocalModel={effective.allowedLocalModel}
+            initialSessionId={initialSessionId}
+          />
         )
       case '成员与协作':
         return (
           <>
             <p className="hint">
-              以下为研究分工模型。临时分工在每份研究计划中选择。独立初读与复核要求仍需逐次确认。
+              {tr('以下为研究分工模型。临时分工在每份研究计划中选择。独立初读与复核要求仍需逐次确认。')}
             </p>
             {modelPresets && window.misakaDesktop && (
               <ModelPresets
@@ -596,7 +645,7 @@ function Center({
             {['last_order', ...setup.sisters].map((id) => (
               <div key={id}>
                 {modelChoice(
-                  id === 'last_order' ? '总管' : '协作者 ' + id,
+                  id === 'last_order' ? tr('总管') : tr('协作者') + ' ' + id,
                   values.roles?.[id] ?? '',
                   inherited?.roles?.[id] || setup.defaults || '',
                   (model) => {
@@ -611,7 +660,9 @@ function Center({
                 </p>
                 {setup.modelCapabilities && (
                   <details className="model-limits">
-                    <summary>{id === 'last_order' ? '总管' : id} · 调整模型参数</summary>
+                    <summary>
+                      {id === 'last_order' ? tr('总管') : id} {tr('· 调整模型参数')}
+                    </summary>
                     <GenerationFields
                       label={id + ' '}
                       caps={
@@ -642,7 +693,7 @@ function Center({
             {source('roles')}
             {setup.modelCapabilities &&
               (['cold', 'review', 'summary'] as const).map((stage) => {
-                const label = { cold: '独立初读', review: '复核', summary: '对话压缩摘要' }[stage]
+                const label = tr(stage === 'cold' ? '独立初读' : stage === 'review' ? '复核' : '对话压缩摘要')
                 const base = inherited?.stageModels?.[stage]
                 const target =
                   values.stageModels?.[stage] ||
@@ -653,9 +704,9 @@ function Center({
                 return (
                   <div key={stage} className="prefs-field">
                     {modelChoice(
-                      label + '模型',
+                      label + ' · ' + tr('模型'),
                       values.stageModels?.[stage] ?? '',
-                      base || (stage === 'summary' ? '当前对话模型' : '对应成员'),
+                      base || (stage === 'summary' ? tr('当前对话模型') : tr('对应成员')),
                       (model) => {
                         const list = { ...values.stageModels }
                         if (model) list[stage] = model
@@ -664,7 +715,9 @@ function Center({
                       },
                     )}
                     <details className="model-limits">
-                      <summary>{label} · 上下文与推理</summary>
+                      <summary>
+                        {label} {tr('· 上下文与推理')}
+                      </summary>
                       <GenerationFields
                         label={label + ' '}
                         caps={setup.modelCapabilities?.[target]}
@@ -680,7 +733,9 @@ function Center({
                     </details>
                     {stage === 'summary' && (
                       <p className="hint">
-                        对话触发上下文压缩时，摘要模型可收到历史消息和曾授权的材料。摘要单独设定窗口与推理强度。
+                        {tr(
+                          '对话触发上下文压缩时，摘要模型可收到历史消息和曾授权的材料。摘要单独设定窗口与推理强度。',
+                        )}
                       </p>
                     )}
                   </div>
@@ -694,21 +749,21 @@ function Center({
           <>
             {toggle(
               'localOnly',
-              '仅在本机阅读',
+              tr('仅在本机阅读'),
               false,
-              '禁止此范围内新的模型对话和正式研究，仍可阅读、检索、写私注和练习。',
+              tr('禁止此范围内新的模型对话和正式研究，仍可阅读、检索、写私注和练习。'),
             )}
             {setup.modelCapabilities &&
               field(
                 'allowedLocalModel',
-                '允许指定本机模型处理',
+                tr('允许指定本机模型处理'),
                 <select
-                  aria-label="允许指定本机模型处理"
+                  aria-label={tr('允许指定本机模型处理')}
                   disabled={!!(values.localOnly || inherited?.localOnly || inherited?.allowedLocalModel)}
                   value={values.allowedLocalModel || inherited?.allowedLocalModel || ''}
                   onChange={(e) => change({ allowedLocalModel: e.target.value })}
                 >
-                  <option value="">不限定模型 · 仍须授权材料</option>
+                  <option value="">{tr('不限定模型 · 仍须授权材料')}</option>
                   {models
                     .filter((ref) => setup.modelCapabilities?.[ref]?.isLocal)
                     .map((ref) => (
@@ -718,50 +773,66 @@ function Center({
                       </option>
                     ))}
                 </select>,
-                '先添加并接入使用 127.0.0.1 或 [::1] 的兼容服务。选定后仅允许该接收地址和模型，成员和摘要也受限制。标为仅本机阅读的材料始终不会发送。',
+                tr(
+                  '先添加并接入使用 127.0.0.1 或 [::1] 的兼容服务。选定后仅允许该接收地址和模型，成员和摘要也受限制。标为仅本机阅读的材料始终不会发送。',
+                ),
               )}
             <p className="explain">
               {tr('生效状态')}　
               {effective.localOnly
-                ? '仅本机阅读'
+                ? tr('仅本机阅读')
                 : effective.allowedLocalModel
-                  ? '仅指定本机模型 · ' + modelLabel(setup, effective.allowedLocalModel)
-                  : '模型调用前仍需按材料授权'}
+                  ? tr('仅指定本机模型') + ' · ' + modelLabel(setup, effective.allowedLocalModel)
+                  : tr('模型调用前仍需按材料授权')}
             </p>
             <p className="hint">
-              单份文献可在“原文与共读”中撤回授权。已发出的内容无法收回。未选批注与私人问题不随计划发送。扫描件请先在本机添加文字层。
+              {tr(
+                '单份文献可在“原文与共读”中撤回授权。已发出的内容无法收回。未选批注与私人问题不随计划发送。扫描件请先在本机添加文字层。',
+              )}
             </p>
           </>
         )
       case '阅读与写作':
         return (
           <>
-            {choice('readingSize', '原文字号', 'regular', [
-              ['compact', '紧凑'],
-              ['regular', '标准'],
-              ['large', '大字'],
+            {choice('readingSize', tr('原文字号'), 'regular', [
+              ['compact', tr('紧凑')],
+              ['regular', tr('标准')],
+              ['large', tr('大字')],
             ])}
-            {choice('readingFont', '原文字体', 'serif', [
-              ['serif', '宋体 / 衬线'],
-              ['sans', '与界面一致'],
+            {choice('readingFont', tr('原文字体'), 'serif', [
+              ['serif', tr('宋体 / 衬线')],
+              ['sans', tr('与界面一致')],
             ])}
-            {choice('textWidth', '正文行宽', 'regular', [
-              ['compact', '窄'],
-              ['regular', '标准'],
-              ['wide', '宽'],
+            {choice('textWidth', tr('正文行宽'), 'regular', [
+              ['compact', tr('窄')],
+              ['regular', tr('标准')],
+              ['wide', tr('宽')],
             ])}
             <p className="hint">
-              工作暂存、保存版本和采用稿件相互独立。Word 副本使用你选择的稿件版本，未核对的地方会保留提示。
+              {tr(
+                '工作暂存、保存版本和采用稿件相互独立。Word 副本使用你选择的稿件版本，未核对的地方会保留提示。',
+              )}
             </p>
           </>
         )
       case '插件与连接':
         return (
           <>
-            <p className="explain">浏览精选研究方法、管理版本，或从本机 Zotero 选择文献。</p>
-            <button className="secondary" onClick={() => canSwitch() && onMarketplace()}>
-              {tr('打开插件市场')}
-            </button>
+            <p className="explain">
+              {tr('浏览精选研究方法、管理版本，从本机 Zotero 选择文献，或配置 Web 服务与 MCP 多账户。')}
+            </p>
+            <div className="prefs-actions">
+              <button className="secondary" onClick={() => canSwitch() && onMarketplace()}>
+                {tr('打开插件市场')}
+              </button>
+              <button className="secondary" onClick={() => canSwitch() && onMarketplace('skills')}>
+                {tr('技能操作目录')}
+              </button>
+            </div>
+            <p className="hint">
+              {tr('57 项技能操作按支持状态分类；变更先预览确认，远端同步核对精确目标，未知回执不自动重发。')}
+            </p>
           </>
         )
       case '上下文与记忆':
@@ -769,22 +840,22 @@ function Center({
           <>
             {field(
               'terms',
-              '术语与约定',
+              tr('术语与约定'),
               <textarea
                 aria-label={tr('术语与约定')}
                 value={values.terms ?? inherited?.terms ?? ''}
                 maxLength={4000}
                 onChange={(e) => change({ terms: e.target.value })}
-                placeholder="例如本文里的“户”只指在册户。"
+                placeholder={tr('例如本文里的“户”只指在册户。')}
               />,
-              '供本人查阅，不自动交给模型或独立初读者。请仅把本轮需要的内容复制到问题中。',
+              tr('供本人查阅，不自动交给模型或独立初读者。请仅把本轮需要的内容复制到问题中。'),
             )}
             <button
               className="secondary"
               onClick={() =>
                 void navigator.clipboard.writeText(effective.terms).then(
-                  () => notice('已复制生效的术语与约定'),
-                  () => warn('无法复制，请手动选择文字。'),
+                  () => notice(tr('已复制生效的术语与约定')),
+                  () => warn(tr('无法复制，请手动选择文字。')),
                 )
               }
               disabled={!effective.terms}
@@ -792,7 +863,7 @@ function Center({
               {tr('复制当前约定')}
             </button>
             <p className="hint">
-              研究记录中可核对实际发送的页段与用量。回到旧研究、查看历史或重读原文不会自动共享新批注。
+              {tr('研究记录中可核对实际发送的页段与用量。回到旧研究、查看历史或重读原文不会自动共享新批注。')}
             </p>
           </>
         )
@@ -808,13 +879,13 @@ function Center({
         return (
           <>
             <button className="secondary" onClick={() => canSwitch() && onAppearance()}>
-              主题与界面字号
+              {tr('主题与界面字号')}
             </button>
-            {choice('sendKey', '对话发送键', 'enter', [
-              ['enter', 'Enter 发送'],
-              ['modified', 'Ctrl / ⌘ + Enter 发送'],
+            {choice('sendKey', tr('对话发送键'), 'enter', [
+              ['enter', tr('Enter 发送')],
+              ['modified', tr('Ctrl / ⌘ + Enter 发送')],
             ])}
-            <p className="hint">Shift + Enter 换行　·　Ctrl / ⌘ + K 搜索　·　Esc 关闭窗口</p>
+            <p className="hint">{tr('Shift + Enter 换行 · Ctrl / ⌘ + K 搜索 · Esc 关闭窗口')}</p>
           </>
         )
     }
@@ -849,7 +920,7 @@ function Center({
         <div className="prefs-main">
           <header>
             <h3>{tr(current || '没有匹配的设置')}</h3>
-            {w && (
+            {w && current !== lcmSection && (
               <div className="prefs-scope">
                 {(['app', 'project'] as const).map((s) => (
                   <button
@@ -870,11 +941,13 @@ function Center({
             )}
           </header>
           <div className="prefs-caption">
-            {!w
-              ? '应用默认值 · 创建或打开项目后，可单独调整项目设置'
-              : scope === 'app'
-                ? '应用默认值 · 生效于未覆盖的项目'
-                : '项目 · ' + projectName}
+            {current === lcmSection
+              ? tr('当前项目 · LCM 维护与可观测性')
+              : !w
+                ? tr('应用默认值 · 创建或打开项目后，可单独调整项目设置')
+                : scope === 'app'
+                  ? tr('应用默认值 · 生效于未覆盖的项目')
+                  : tr('项目 · {name}').replace('{name}', projectName)}
           </div>
           <fieldset disabled={busy} className="prefs-pane">
             {pane()}
@@ -891,10 +964,10 @@ function Center({
                   void reload()
                 }}
               >
-                放弃修改并刷新
+                {tr('放弃修改并刷新')}
               </button>
               <button className="primary" disabled={busy} onClick={() => void save()}>
-                {scope === 'app' ? '保存应用偏好' : '保存项目偏好'}
+                {scope === 'app' ? tr('保存应用偏好') : tr('保存项目偏好')}
               </button>
             </div>
           )}

@@ -2037,6 +2037,12 @@ _WHITESPACE = re.compile(r"\s+")
 _HYPHEN_BREAK = re.compile(r"-[^\S\r\n]*\r?\n")
 
 _NOTATION_TAGS = ("<super>", "<sub>", "<circle>", "<fraction>")
+# Katakana letter block ``ァ``-``ヶ`` plus the iteration marks ``ヽ`` ``ヾ`` map one-for-one onto
+# their hiragana counterparts by subtracting 0x60. ``・`` ``ー`` and ``ヷ``-``ヺ`` stay as written:
+# the first two are shared by both scripts, and the last four have no single-code-point hiragana
+# form (expanding them to ``わ`` + U+3099 would let ``わ`` match inside ``ヷ``).
+_KANA_FOLD = {code: code - 0x60 for code in range(0x30A1, 0x30F7)}
+_KANA_FOLD.update({0x30FD: 0x309D, 0x30FE: 0x309E})
 
 
 @functools.lru_cache(maxsize=4096)
@@ -2068,6 +2074,12 @@ def _nfkc_keep_notation(text):
     return "".join(out)
 
 
+def _fold_kana(text):
+    """Fold full-width katakana onto hiragana, one character for one character. Runs after NFKC,
+    so half-width kana and composed voiced forms already share one form on both sides."""
+    return text.translate(_KANA_FOLD)
+
+
 def normalize_for_quote_match(text, keep_break_hyphens=False):
     """Fold the extraction artefacts that make a true quotation fail a literal comparison.
 
@@ -2086,13 +2098,18 @@ def normalize_for_quote_match(text, keep_break_hyphens=False):
        (``ﬁ`` -> ``fi``) that PDF fonts leave sitting in the text layer. Notation that folds
        onto digits (``¹`` ``①`` ``½``) stays raw: folding it would verify numbers the page
        never states, so a quote must reproduce it;
-    4. all whitespace -- extraction inserts spaces between CJK glyphs and breaks lines mid-phrase.
+    4. katakana onto hiragana, one character for one character (``ヒラガナ`` ``ﾋﾗｶﾞﾅ`` ->
+       ``ひらがな``) -- OCR engines and quoted passages differ on which kana script they print,
+       and a quotation in the other script still names the same text. ``・`` and ``ー`` are shared
+       by both scripts and stay unchanged; ``ヷ``-``ヺ`` stay unchanged too (no single hiragana
+       code point exists, so they still have to be reproduced as written);
+    5. all whitespace -- extraction inserts spaces between CJK glyphs and breaks lines mid-phrase.
     """
     folded = str(text or "")
     if not keep_break_hyphens:
         folded = _HYPHEN_BREAK.sub("", folded)
     folded = folded.replace("\u00ad", "")
-    return _WHITESPACE.sub("", _nfkc_keep_notation(folded))
+    return _WHITESPACE.sub("", _fold_kana(_nfkc_keep_notation(folded)))
 
 
 @functools.lru_cache(maxsize=4096)
@@ -2133,7 +2150,7 @@ def _folded_spans(text, keep_break_hyphens=False):
             segments.append([i, i + 1, ch])
     folded, spans = [], []
     for start, end, raw in segments:
-        piece = _WHITESPACE.sub("", _nfkc_keep_notation(raw))
+        piece = _WHITESPACE.sub("", _fold_kana(_nfkc_keep_notation(raw)))
         folded.append(piece)
         spans.extend([(start, end)] * len(piece))
     return "".join(folded), spans

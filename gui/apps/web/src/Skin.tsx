@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { getState, writeState } from './recovery'
-import { useLocale } from './locale'
+import { tr, useLocale } from './locale'
 type Skin = {
   scope: 'home' | 'side' | 'all'
   opacity: number
@@ -114,8 +114,7 @@ export function SkinControls({ theme }: { theme: () => void }) {
   const [picture, select] = useState(image)
   const [busy, wait] = useState(false),
     [problem, warn] = useState('')
-  const lang = useLocale()
-  const t = (z: string, e: string, j: string) => (lang === 'en' ? e : lang === 'ja' ? j : z)
+  useLocale()
   function change(delta: Partial<Skin>) {
     const next = { ...prefs, ...delta }
     set(next)
@@ -150,26 +149,20 @@ export function SkinControls({ theme }: { theme: () => void }) {
       if (reset) change(defaults)
       else applySkin()
     } catch {
-      warn(
-        t(
-          '无法保存背景。请选择不超过 3 MiB 的 PNG、JPEG 或 WebP。',
-          'Use a valid PNG, JPEG or WebP up to 3 MiB and check storage.',
-          '3 MiB 以下の PNG、JPEG、WebP を選択し、保存先を確認してください。',
-        ),
-      )
+      warn(tr('无法保存背景。请选择不超过 3 MiB 的 PNG、JPEG 或 WebP。'))
     } finally {
       wait(false)
     }
   }
   return (
     <details className="skin">
-      <summary>{t('背景图、字体与强调色', 'Wallpaper, type & accent', '壁紙・フォント・アクセント')}</summary>
+      <summary>{tr('背景图、字体与强调色')}</summary>
       <label>
-        {t('跟随系统明暗', 'Follow system appearance', 'システムの外観に合わせる')}
+        {tr('跟随系统明暗')}
         <input type="checkbox" checked={prefs.auto} onChange={(e) => change({ auto: e.target.checked })} />
       </label>
       <label>
-        {t('强调色', 'Accent', 'アクセント')}
+        {tr('强调色')}
         <input
           type="color"
           value={prefs.accent || '#cc365e'}
@@ -177,15 +170,15 @@ export function SkinControls({ theme }: { theme: () => void }) {
         />
       </label>
       <label>
-        {t('工作台字体', 'Typeface', 'フォント')}
+        {tr('工作台字体')}
         <select value={prefs.font} onChange={(e) => change({ font: e.target.value })}>
-          <option value="">{t('默认', 'Default', '既定')}</option>
+          <option value="">{tr('默认')}</option>
           <option value="system">System UI</option>
           <option value="serif">Serif</option>
         </select>
       </label>
       <label>
-        {t('导入背景图', 'Choose wallpaper', '壁紙を選ぶ')}
+        {tr('导入背景图')}
         <input
           type="file"
           accept={types.join(',')}
@@ -201,33 +194,43 @@ export function SkinControls({ theme }: { theme: () => void }) {
         <>
           <div className="skin-preview" />
           <label>
-            {t('应用范围', 'Show on', '適用範囲')}
+            {tr('应用范围')}
             <select value={prefs.scope} onChange={(e) => change({ scope: e.target.value as Skin['scope'] })}>
-              <option value="home">{t('首页', 'Home', 'ホーム')}</option>
-              <option value="side">{t('侧栏', 'Sidebar', 'サイドバー')}</option>
-              <option value="all">{t('整个工作台', 'Workspace', '全体')}</option>
+              <option value="home">{tr('首页')}</option>
+              <option value="side">{tr('侧栏')}</option>
+              <option value="all">{tr('整个工作台')}</option>
             </select>
           </label>
           <label>
-            {t('图片位置', 'Position', '配置')}
+            {tr('图片位置')}
             <select value={prefs.position} onChange={(e) => change({ position: e.target.value })}>
-              {['center', 'top', 'bottom', 'left', 'right'].map((v, i) => (
+              {['center', 'top', 'bottom', 'left', 'right'].map((v) => (
                 <option key={v} value={v}>
-                  {t(['居中', '顶部', '底部', '靠左', '靠右'][i], v, ['中央', '上', '下', '左', '右'][i])}
+                  {tr(
+                    v === 'center'
+                      ? '居中'
+                      : v === 'top'
+                        ? '顶部'
+                        : v === 'bottom'
+                          ? '底部'
+                          : v === 'left'
+                            ? '靠左'
+                            : '靠右',
+                  )}
                 </option>
               ))}
             </select>
           </label>
           <label>
-            {t('填充方式', 'Sizing', '表示方法')}
+            {tr('填充方式')}
             <select value={prefs.fit} onChange={(e) => change({ fit: e.target.value })}>
-              <option value="cover">{t('铺满', 'Cover', '全面')}</option>
-              <option value="contain">{t('完整展示', 'Contain', '全体を表示')}</option>
+              <option value="cover">{tr('铺满')}</option>
+              <option value="contain">{tr('完整展示')}</option>
             </select>
           </label>
           {(['opacity', 'brightness', 'blur'] as const).map((k, i) => (
             <label key={k}>
-              {t(['不透明度', '亮度', '模糊'][i], k, ['不透明度', '明るさ', 'ぼかし'][i])} · {prefs[k]}
+              {tr(k === 'opacity' ? '不透明度' : k === 'brightness' ? '亮度' : '模糊')} · {prefs[k]}
               {i === 2 ? ' px' : '%'}
               <input
                 type="range"
@@ -239,13 +242,13 @@ export function SkinControls({ theme }: { theme: () => void }) {
             </label>
           ))}
           <button className="text-btn" disabled={busy} onClick={() => load()}>
-            {t('移除背景', 'Remove wallpaper', '壁紙を解除')}
+            {tr('移除背景')}
           </button>
         </>
       )}
       {problem && <p role="alert">{problem}</p>}
       <button className="text-btn" disabled={busy} onClick={() => load(undefined, true)}>
-        {t('重置个性化设置', 'Reset customization', '個人設定をリセット')}
+        {tr('重置个性化设置')}
       </button>
     </details>
   )

@@ -14,6 +14,7 @@ export function locale(): Language {
   return /^ja\b/i.test(system) ? 'ja' : /^en\b/i.test(system) ? 'en' : 'zh-CN'
 }
 export function applyLanguage() {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return
   document.documentElement.lang = locale()
   window.dispatchEvent(new Event('misaka:locale'))
 }

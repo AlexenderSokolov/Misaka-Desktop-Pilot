@@ -1,4 +1,4 @@
-import { tr } from './locale'
+import { tr, useLocale } from './locale'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
@@ -38,7 +38,7 @@ import { ResearchStatusBadge } from './community/ResearchStatusBadge'
 import { researchStopPresentation } from './community/researchPresentation'
 
 export function assignment(name?: string | null) {
-  return name || '未提供'
+  return name || tr('未提供')
 }
 export function StudyPage({
   outline,
@@ -57,6 +57,7 @@ export function StudyPage({
   notice: Notify
   read: (source: string, page: number) => void
 }) {
+  useLocale()
   const path = paths.study(runId)
   const nodes = useRef<HTMLDivElement>(null)
   const { data: run, error } = useGet<Study>(path, true, 6000)
@@ -82,7 +83,7 @@ export function StudyPage({
           if (r.status === 'completed') {
             rev('')
             answer('')
-          } else notice('操作未执行，请刷新后重新确认。', true)
+          } else notice(tr('操作未执行，请刷新后重新确认。'), true)
           void refresh(path, paths.studies(w))
         })
         .catch(() => {})
@@ -123,12 +124,12 @@ export function StudyPage({
         return
       }
       writeState(recoveryKey, '')
-      if (result.status === 'rejected') throw new Error(result.error || '操作未能执行。请核对研究状态。')
+      if (result.status === 'rejected') throw new Error(result.error || tr('操作未能执行。请核对研究状态。'))
       if (action === 'stop') stop(true)
       if (action === 'resume') stop(false)
       rev('')
       answer('')
-      notice('已提交，正在核对研究状态')
+      notice(tr('已提交，正在核对研究状态'))
     } catch (e) {
       writeState(recoveryKey, '')
       notice(err(e), true)
@@ -160,7 +161,7 @@ export function StudyPage({
       {' '}
       <h3 className="section-kicker">
         <GitBranch size={16} />
-        研究过程 · {run.nodes?.length || 0} 个节点
+        {tr('研究过程 · {count} 个节点').replace('{count}', String(run.nodes?.length || 0))}
       </h3>
       <div className="tree" ref={nodes}>
         {run.nodes?.map((n, i) => (
@@ -180,14 +181,19 @@ export function StudyPage({
                 {n.parents.length > 0 && (
                   <small>
                     {tr('前置节点')}{' '}
-                    {n.parents.map((p) => run.nodes.find((a) => a.id === p)?.question || '未命名').join('、')}
+                    {n.parents
+                      .map((p) => run.nodes.find((a) => a.id === p)?.question || tr('未命名'))
+                      .join(tr('、'))}
                   </small>
                 )}
                 {n.cards.map((c) => (
                   <div className="doc" key={c.id}>
                     <span>{c.title}</span>
                     <small>
-                      执行人 {assignment(c.assignee)} · 第 {c.round} 轮 · 尝试 {c.attempt}
+                      {tr('执行人 {assignee} · 第 {round} 轮 · 尝试 {attempt}')
+                        .replace('{assignee}', assignment(c.assignee))
+                        .replace('{round}', String(c.round))
+                        .replace('{attempt}', String(c.attempt))}
                     </small>
                     <ResearchStatusBadge status={c.status} />
                     {(c.attempts?.length || 0) > 1 && (
@@ -195,7 +201,9 @@ export function StudyPage({
                         <summary>{tr('历史')}</summary>
                         {c.attempts!.map((a) => (
                           <p key={a.generation}>
-                            第 {a.attempt} 次 · {assignment(a.assignee)}{' '}
+                            {tr('第 {attempt} 次 · {assignee}')
+                              .replace('{attempt}', String(a.attempt))
+                              .replace('{assignee}', assignment(a.assignee))}{' '}
                             <ResearchStatusBadge status={a.status} />
                           </p>
                         ))}
@@ -210,7 +218,9 @@ export function StudyPage({
                     <Download />
                   </button>
                 ))}
-                {!n.cards.length && !n.artifacts.length && <p className="hint">此节点尚未产生任务或文件。</p>}
+                {!n.cards.length && !n.artifacts.length && (
+                  <p className="hint">{tr('此节点尚未产生任务或文件。')}</p>
+                )}
               </div>
             )}
           </section>
@@ -222,7 +232,7 @@ export function StudyPage({
     <div
       className={multi ? 'study-page tile-grid scroll' : 'study-page scroll'}
       role={multi ? 'region' : undefined}
-      aria-label={multi ? '多窗对照' : undefined}
+      aria-label={multi ? tr('多窗对照') : undefined}
     >
       {outline &&
         !!run.nodes?.length &&
@@ -272,7 +282,7 @@ export function StudyPage({
               onClick={() => void act('stop')}
             >
               <Square />
-              {run.status === 'stopping' && phase === 'pending' ? '正在停止' : '停止本次研究'}
+              {run.status === 'stopping' && phase === 'pending' ? tr('正在停止') : tr('停止本次研究')}
             </button>
           )}
           {allowed.includes('resume') && !run.questions?.length && (
@@ -295,7 +305,7 @@ export function StudyPage({
         </div>
         {pending && (
           <div className="ask">
-            {stale ? '结果待核对，未自动重发。' : '已受理，正在核对结果。'}{' '}
+            {stale ? tr('结果待核对，未自动重发。') : tr('已受理，正在核对结果。')}{' '}
             <button
               className="secondary"
               onClick={() => {
@@ -334,8 +344,13 @@ export function StudyPage({
           <div className="ask" key={r.toolCallId}>
             <b>
               <BookCheck size={16} />{' '}
-              {r.kind === 'plan' ? '确认研究计划' : r.kind === 'reconcile' ? '确认汇总方案' : '确认研究变更'}{' '}
-              · 第 {r.round} 轮{r.version ? ' · 版本 ' + r.version.slice(0, 8) : ''}
+              {r.kind === 'plan'
+                ? tr('确认研究计划')
+                : r.kind === 'reconcile'
+                  ? tr('确认汇总方案')
+                  : tr('确认研究变更')}{' '}
+              {tr('· 第 {round} 轮').replace('{round}', String(r.round))}
+              {r.version ? ' ' + tr('· 版本 {version}').replace('{version}', r.version.slice(0, 8)) : ''}
             </b>
             <RichText text={r.summary} />
             {r.details && (
@@ -352,7 +367,7 @@ export function StudyPage({
                   if (t) void act('revise', r, t)
                 }}
               >
-                <textarea name="text" required placeholder="写下需要修改的地方" />
+                <textarea name="text" required placeholder={tr('写下需要修改的地方')} />
                 <div className="foot">
                   <button type="button" className="secondary" onClick={() => rev('')}>
                     {tr('返回')}
@@ -366,7 +381,7 @@ export function StudyPage({
               <div className="foot">
                 {allowed.includes('reject') && (
                   <button className="secondary" onClick={() => void act('reject', r)} disabled={busy}>
-                    {r.kind === 'consent' ? '拒绝' : '拒绝并停止'}
+                    {r.kind === 'consent' ? tr('拒绝') : tr('拒绝并停止')}
                   </button>
                 )}
                 {r.kind !== 'consent' && allowed.includes('revise') && (

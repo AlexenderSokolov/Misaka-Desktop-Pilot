@@ -2,19 +2,23 @@ import { useState, useEffect, useRef, type KeyboardEvent, type RefObject } from 
 import { createPortal } from 'react-dom'
 import { AtSign, Pin, PinOff, Search, Slash, X } from 'lucide-react'
 import { getState, writeState } from './recovery'
-import { useGet, url, err, type Session, type Material, type Workspace, type Setup } from './api'
+import {
+  useGet,
+  paths,
+  url,
+  err,
+  type Action,
+  type Session,
+  type Material,
+  type Workspace,
+  type Setup,
+} from './api'
 import type { Catalog, MethodChoice } from './Marketplace'
 import type { DeskRun } from './desk/service'
 import { useLocale, tr } from './locale'
 import './commands.css'
 
-export type Action = {
-  id: string
-  alias: string
-  labels: Record<string, string>
-  effect: string
-  unavailable?: string
-}
+export type { Action } from './api'
 export type Item = {
   id: string
   title: string
@@ -23,6 +27,7 @@ export type Item = {
   value?: string
   method?: MethodChoice
   terms?: string
+  action?: Action
 }
 export type Commands = {
   workspace: string
@@ -80,10 +85,7 @@ export function useCommandMenu(
   const panel = useRef<HTMLDivElement>(null)
   const w = c?.workspace || ''
   const path = '/workspaces/' + url(w) + '/market'
-  const actions = useGet<{ actions: Action[] }>(
-    '/actions?workspaceId=' + url(w) + '&sessionId=' + url(c?.session?.id || ''),
-    !!c,
-  )
+  const actions = useGet<{ actions: Action[] }>(paths.actions(w, c?.session?.id || ''), !!c)
   const methods = useGet<Catalog>(path, !!c && !!w && !!current)
   const links = useGet<{ connections: Record<string, { name: string; account?: string; url?: string }> }>(
     path + '/tools',
@@ -92,8 +94,14 @@ export function useCommandMenu(
   const entries: Item[] = (actions.data?.actions || []).map((a) => ({
     id: a.id,
     title: a.labels[lang] || a.labels['zh-CN'],
-    info: '/' + a.alias,
+    info:
+      '/' +
+      a.alias +
+      (a.contractVersion
+        ? ' · ' + a.parameters.length + ' 参数 · ' + a.cost.kind + ' · ' + a.execution.mode
+        : ''),
     terms: [a.id, ...Object.values(a.labels), synonyms[a.id]].join(' '),
+    action: a,
     disabled:
       a.unavailable === 'session'
         ? tr('请先打开对话')
@@ -288,6 +296,12 @@ export function useCommandMenu(
                   <span>{i.title}</span>
                   <small>{i.disabled || i.info}</small>
                 </button>
+                {i.action?.contractVersion && (
+                  <details className="action-menu-contract" onClick={(e) => e.stopPropagation()}>
+                    <summary title={tr('完整动作契约')}>v{i.action.contractVersion}</summary>
+                    <pre>{JSON.stringify(i.action, null, 2)}</pre>
+                  </details>
+                )}
                 {!i.value && (
                   <button
                     title={tr(pins.includes(i.id) ? '取消固定' : '固定到输入框')}

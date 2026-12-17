@@ -12,6 +12,7 @@ import { statuses, type DeskActions, type DeskRun, type PrivateNote } from './se
 
 type Draft = { quote: string; text: string; question: string; id?: string; version?: number }
 const empty: Draft = { quote: '', text: '', question: '' }
+const notePageSearchText = (page: number) => '第 ' + page + ' 页'
 type Props = {
   startReading?: ReadPlan
   nativeReading?: ReadingOptions
@@ -63,7 +64,7 @@ export function Reading({
   const visible = notes.filter(
     (n) =>
       !filter ||
-      [n.text, n.question, n.quote, '第 ' + n.page + ' 页'].some((v) =>
+      [n.text, n.question, n.quote, notePageSearchText(n.page)].some((v) =>
         v.toLocaleLowerCase().includes(filter),
       ),
   )
@@ -121,7 +122,7 @@ export function Reading({
     })
     if (result) {
       clear()
-      notice('已保存私注，仅你可见。')
+      notice(tr('已保存私注，仅你可见。'))
     }
   }
   function edit(n: PrivateNote) {
@@ -154,7 +155,7 @@ export function Reading({
               <button
                 className="icon"
                 key={i}
-                aria-label={'第 ' + (i + 1) + ' 页'}
+                aria-label={tr('第 {page} 页').replace('{page}', String(i + 1))}
                 aria-current={page === i + 1 ? 'page' : undefined}
                 onClick={() => go(i + 1)}
               >
@@ -163,7 +164,7 @@ export function Reading({
             ))
           ) : (
             <label className="desk-line">
-              第{' '}
+              {tr('第')}{' '}
               <input
                 type="number"
                 min={1}
@@ -254,16 +255,17 @@ export function Reading({
                         : undefined),
                   )
                 : info.isFetching
-                  ? '正在读取…'
-                  : '本页没有可提取的文字。'}
+                  ? tr('正在读取…')
+                  : tr('本页没有可提取的文字。')}
             </p>
           )}
           <footer>
-            第 {page} {tr('页')} {info.data?.printedPage && ' · 印刷页码 ' + info.data.printedPage}
+            {tr('第 {page} 页').replace('{page}', String(page))}{' '}
+            {info.data?.printedPage && tr('· 印刷页码 {page}').replace('{page}', info.data.printedPage)}
           </footer>
         </article>
         <div className="desk-line">
-          <span className="desk-caption">选中原文即可摘录到私注。</span>
+          <span className="desk-caption">{tr('选中原文即可摘录到私注。')}</span>
           {doc.kind === 'pdf' && (
             <button className="text-btn" onClick={() => read(page)}>
               <ScanText />
@@ -272,29 +274,31 @@ export function Reading({
           )}
         </div>
         <button className="secondary" onClick={() => plan()}>
-          用这份材料新建研究
+          {tr('用这份材料新建研究')}
           <ArrowUpRight />
         </button>
       </section>
       <section className="desk-notes">
         <h3>
           <LockKeyhole />
-          {draft.id ? '编辑私注' : '写私注'}
+          {draft.id ? tr('编辑私注') : tr('写私注')}
           <span className="desk-caption">{tr('仅你可见')}</span>
         </h3>
         <fieldset disabled={actions.busy || !text}>
           <label className="desk-field">
-            摘录原句 · 第 {page} {tr('页')}
+            {tr('摘录原句 · 第 {page} 页').replace('{page}', String(page))}
             <textarea
               rows={2}
               value={draft.quote}
               maxLength={8000}
-              placeholder={short ? '未选中片段时，引用本页全文' : '选中原文，或粘贴需要核对的原句'}
+              placeholder={
+                short ? tr('未选中片段时，引用本页全文') : tr('选中原文，或粘贴需要核对的原句')
+              }
               onChange={(e) => update({ quote: e.target.value })}
             />
           </label>
           {draft.quote && !valid && (
-            <p className="desk-caution">请逐字引用本页中的一段原文，最多 8000 字。</p>
+            <p className="desk-caution">{tr('请逐字引用本页中的一段原文，最多 8000 字。')}</p>
           )}
           <label className="desk-field">
             {tr('个人批注')}
@@ -303,7 +307,7 @@ export function Reading({
               value={draft.text}
               aria-label={tr('个人批注')}
               maxLength={16000}
-              placeholder="记下你的理解或猜想"
+              placeholder={tr('记下你的理解或猜想')}
               onChange={(e) => update({ text: e.target.value })}
             />
           </label>
@@ -314,49 +318,59 @@ export function Reading({
               value={draft.question}
               aria-label={tr('我的问题')}
               maxLength={4000}
-              placeholder="哪一点需要进一步核对？"
+              placeholder={tr('哪一点需要进一步核对？')}
               onChange={(e) => update({ question: e.target.value })}
             />
           </label>
-          {stale && <p className="desk-caution">这条私注已有新版。请先复制想保留的内容，再打开新版。</p>}
+          {stale && <p className="desk-caution">{tr('这条私注已有新版。请先复制想保留的内容，再打开新版。')}</p>}
           <div className="desk-line">
             {draft.id ? (
               <button className="secondary" onClick={clear}>
                 {tr('取消编辑')}
               </button>
             ) : (
-              <span className="desk-caption">保存后可单独提交问题。</span>
+              <span className="desk-caption">{tr('保存后可单独提交问题。')}</span>
             )}
             <button
               className="primary"
               disabled={stale || !valid || !(draft.text.trim() || draft.question.trim())}
               onClick={save}
             >
-              {draft.id ? '保存修改' : '保存私注'}
+              {draft.id ? tr('保存修改') : tr('保存私注')}
             </button>
           </div>
         </fieldset>
-        {!!notes.length && <h3 className="desk-rule">这份材料的私注 · {notes.length}</h3>}
+        {!!notes.length && (
+          <h3 className="desk-rule">
+            {tr('这份材料的私注 · {count}').replace('{count}', String(notes.length))}
+          </h3>
+        )}
         {notes.length > 2 && (
           <input
             type="search"
             aria-label={tr('查找私注')}
-            placeholder="查找原句、批注或问题"
+            placeholder={tr('查找原句、批注或问题')}
             value={query}
             onChange={(e) => search(e.target.value)}
           />
         )}
-        {filter && !visible.length && <p className="desk-caption">没有匹配的私注。</p>}
+        {filter && !visible.length && <p className="desk-caption">{tr('没有匹配的私注。')}</p>}
         {visible.map((n) => (
           <article className="desk-note" key={n.id} data-focused={n.id === marked}>
             <div className="desk-line">
               <button className="text-btn" onClick={() => locate(n)}>
-                第 {n.page} 页 · 第 {n.version} 版
+                {tr('第 {page} 页 · 第 {version} 版')
+                  .replace('{page}', String(n.page))
+                  .replace('{version}', String(n.version))}
               </button>
-              {n.runVersion && <span className="desk-caption">重读 · 稿件第 {n.runVersion} 版</span>}
+              {n.runVersion && (
+                <span className="desk-caption">
+                  {tr('重读 · 稿件第 {version} 版').replace('{version}', String(n.runVersion))}
+                </span>
+              )}
               <button
                 className="icon"
-                aria-label={'编辑第 ' + n.page + ' 页私注'}
+                aria-label={tr('编辑第 {page} 页私注').replace('{page}', String(n.page))}
                 title={tr('编辑私注')}
                 onClick={() => edit(n)}
               >
@@ -367,7 +381,7 @@ export function Reading({
             {!!n.text &&
               (n.text.length > 600 ? (
                 <details>
-                  <summary>查看全文 · {n.text.length} 字符</summary>
+                  <summary>{tr('查看全文 · {count} 字符').replace('{count}', String(n.text.length))}</summary>
                   <p>{n.text}</p>
                 </details>
               ) : (
@@ -392,9 +406,10 @@ export function Reading({
                   onClick={() => openRun(r.id, n.runId === r.id ? n.runVersion : undefined)}
                 >
                   {n.runId === r.id
-                    ? '重读来源' + (n.runVersion ? ' · 第 ' + n.runVersion + ' 版' : '')
-                    : '研究处理'}{' '}
-                  · {statuses[r.status]} · {r.question}
+                    ? tr('重读来源') +
+                      (n.runVersion ? tr('重读来源 · 第 {version} 版').replace('{version}', String(n.runVersion)) : '')
+                    : tr('研究处理')}{' '}
+                  · {tr(statuses[r.status])} · {r.question}
                 </button>
               ))}
             <button

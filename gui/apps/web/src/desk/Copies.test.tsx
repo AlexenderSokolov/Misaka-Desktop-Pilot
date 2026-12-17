@@ -4,7 +4,8 @@ import { useState } from 'react'
 import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { api, cache } from '../api'
-import { PrivateCopies, useCopy } from './Copies'
+import { chooseLanguage } from '../locale'
+import { PrivateCopies, useCopy, VersionChanges } from './Copies'
 
 function Editor() {
   const [draft, change] = useCopy('writing:abc', '')
@@ -84,3 +85,64 @@ it('does not store suspect credentials and resumes on the next safe edit', async
   fireEvent.change(screen.getByLabelText('底稿'), { target: { value: '读者修改' } })
   await waitFor(() => expect(save).toHaveBeenCalledTimes(1))
 })
+
+it.each([
+  [
+    'zh-CN',
+    '与上一版对照',
+    '修改前',
+    '修改后',
+    '只看稿件差异',
+    '另一份稿件',
+    '本窗口修改',
+    '（空）',
+    '正文相同，请对照核对意见和所选版本。',
+  ],
+  [
+    'en',
+    'Compare with previous version',
+    'Before',
+    'After',
+    'Manuscript differences only',
+    'Other manuscript',
+    'Changes in this window',
+    '(empty)',
+    'The text is identical. Compare the review notes and selected version.',
+  ],
+  [
+    'ja',
+    '前の版と比較',
+    '変更前',
+    '変更後',
+    '原稿の差分のみ',
+    'もう一方の原稿',
+    'このウィンドウの変更',
+    '（空）',
+    '本文は同一です。確認内容と選択した版を対照してください。',
+  ],
+] as const)(
+  'renders version and conflict comparisons in %s without changing manuscript text',
+  (language, compare, beforeLabel, afterLabel, onlyDiff, other, windowChanges, empty, identical) => {
+    chooseLanguage(language)
+    const view = render(
+      <VersionChanges before={'共同标题\n旧内容\n相同附录'} after={'共同标题\n新内容\n相同附录'} />,
+    )
+    expect(screen.getByText(compare)).toBeTruthy()
+    expect(screen.getByText(beforeLabel)).toBeTruthy()
+    expect(screen.getByText(afterLabel)).toBeTruthy()
+    expect(screen.getByText('旧内容')).toBeTruthy()
+    expect(screen.getByText('新内容')).toBeTruthy()
+    view.unmount()
+
+    const conflict = render(<VersionChanges before="" after="仅本窗" conflict />)
+    expect(screen.getByText(onlyDiff)).toBeTruthy()
+    expect(screen.getByText(other)).toBeTruthy()
+    expect(screen.getByText(windowChanges)).toBeTruthy()
+    expect(screen.getByText(empty)).toBeTruthy()
+    expect(screen.getByText('仅本窗')).toBeTruthy()
+    conflict.unmount()
+
+    render(<VersionChanges before="相同正文" after="相同正文" conflict />)
+    expect(screen.getByText(identical)).toBeTruthy()
+  },
+)

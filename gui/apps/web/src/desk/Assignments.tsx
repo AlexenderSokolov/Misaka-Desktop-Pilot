@@ -1,4 +1,4 @@
-import { tr } from '../locale'
+import { tr, useLocale } from '../locale'
 import { useState } from 'react'
 import { grants, type DeskActions, type DeskRun } from './service'
 import { useCopy } from './Copies'
@@ -18,14 +18,19 @@ export type Extension = {
   approved?: boolean
 }
 
+// Keep the canonical role identifier stable for existing plans and requests.
+const coordinatorRole = '总管'
+const roleName = (name: string) => (name === coordinatorRole ? tr('总管') : name)
+
 export function Assignments({ run, actions }: { run: DeskRun; actions: DeskActions }) {
+  useLocale()
   const { stages, receipts } = progress(run)
   const ext = run.extension
   const readers = [
     ...new Set(stages.filter((s) => s.kind === 'final' || s.kind === 'evidence').map((s) => s.by)),
   ]
   const documents = grants(run)
-  const [by, assign] = useState('总管'),
+  const [by, assign] = useState<string>(coordinatorRole),
     [sid, choose] = useState(run.sourceId),
     [page, locate] = useState(String(run.first))
   const [question, edit] = useCopy('branch:' + run.id, '')
@@ -49,7 +54,7 @@ export function Assignments({ run, actions }: { run: DeskRun; actions: DeskActio
   return (
     <section className="desk-rule">
       <details>
-        <summary>任务板 · {stages.length} 项分工</summary>
+        <summary>{tr('任务板 · {count} 项分工').replace('{count}', String(stages.length))}</summary>
         <ol className="assignment-list">
           {stages.map((s, i) => {
             const receipt = receipts.filter((r) => r.stageIndex === i).at(-1)
@@ -60,23 +65,27 @@ export function Assignments({ run, actions }: { run: DeskRun; actions: DeskActio
             return (
               <li key={i}>
                 <strong>
-                  {s.label} · {s.by}
+                  {s.label} · {roleName(s.by)}
                 </strong>
                 <span>
                   {s.status === 'completed'
-                    ? '已交付'
+                    ? tr('已交付')
                     : s.status === 'reserved'
-                      ? '进行中'
+                      ? tr('进行中')
                       : s.status === 'invalid'
-                        ? '待重新核对'
+                        ? tr('待重新核对')
                         : run.status === 'stopped'
-                          ? '暂停'
+                          ? tr('暂停')
                           : prior && prior.status !== 'completed'
-                            ? '等待前一步'
-                            : '待执行'}
+                            ? tr('等待前一步')
+                            : tr('待执行')}
                 </span>
                 <small>
-                  {first ? '独立取材，首稿封存' : prior ? '接续 ' + prior.label : '按计划开展'}
+                  {first
+                    ? tr('独立取材，首稿封存')
+                    : prior
+                      ? tr('接续 {label}').replace('{label}', prior.label)
+                      : tr('按计划开展')}
                   {s.extra ? ' · ' + s.extra.question : ''}
                   {receipt?.taskId ? ' · ' + receipt.taskId : ''}
                 </small>
@@ -88,21 +97,31 @@ export function Assignments({ run, actions }: { run: DeskRun; actions: DeskActio
       </details>
       {run.extensions?.map((item) => (
         <p key={item.id} className="desk-caption">
-          {item.approved ? '已批准' : '未采用'} · 第 {item.version} 版补充要求 · {item.by} · {item.question}
+          {item.approved ? tr('已批准') : tr('未采用')} ·{' '}
+          {tr('第 {version} 版补充要求').replace('{version}', String(item.version))} · {roleName(item.by)} ·{' '}
+          {item.question}
         </p>
       ))}
       {ext ? (
         <div className="tool-confirm">
           <b>
-            补充研究 · {ext.by} · {ext.model}
+            {tr('补充研究 · {by} · {model}')
+              .replace('{by}', roleName(ext.by))
+              .replace('{model}', ext.model)}
           </b>
           <p>{ext.question}</p>
           <p>
-            {tr('材料')} {ext.number} 第 {ext.page} 页。沿用原授权，新增 1 步取证。总调用上限 {ext.before} →{' '}
-            {ext.limit}。批准后计划更新为第 {ext.version + 1} 版。
+            {tr(
+              '材料 {number} 第 {page} 页。沿用原授权，新增 1 步取证。总调用上限 {before} → {limit}。批准后计划更新为第 {version} 版。',
+            )
+              .replace('{number}', String(ext.number))
+              .replace('{page}', String(ext.page))
+              .replace('{before}', String(ext.before))
+              .replace('{limit}', String(ext.limit))
+              .replace('{version}', String(ext.version + 1))}
           </p>
           {run.status === 'running' ? (
-            <p>当前请求结束后暂停，等待你的决定。</p>
+            <p>{tr('当前请求结束后暂停，等待你的决定。')}</p>
           ) : (
             <div className="tool-row">
               <button type="button" className="secondary" onClick={() => decide(false)}>
@@ -117,13 +136,15 @@ export function Assignments({ run, actions }: { run: DeskRun; actions: DeskActio
       ) : (
         canAsk && (
           <details>
-            <summary>追加一项研究任务</summary>
+            <summary>{tr('追加一项研究任务')}</summary>
             <fieldset className="tool-box" disabled={actions.busy}>
               <label>
                 {tr('指派成员')}
                 <select value={by} onChange={(e) => assign(e.target.value)}>
                   {readers.map((r) => (
-                    <option key={r}>{r}</option>
+                    <option key={r} value={r}>
+                      {roleName(r)}
+                    </option>
                   ))}
                 </select>
               </label>
@@ -171,7 +192,7 @@ export function Assignments({ run, actions }: { run: DeskRun; actions: DeskActio
                     })
                 }
               >
-                查看计划和用量变化
+                {tr('查看计划和用量变化')}
               </button>
             </fieldset>
           </details>

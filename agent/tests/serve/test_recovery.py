@@ -76,3 +76,14 @@ def test_unquoted_paths_with_spaces_are_not_partially_exposed():
     safe = public_text(text)
     assert all(token not in safe for token in ("示例", "姓名", "研究", "稿件", "Fake", "User", "private", "report"))
     assert "[1:2]" in safe and "https://example.org/entry" in safe and "观点甲 / 观点乙" in safe
+
+
+async def test_revoked_run_resume_is_refused_before_launch(research):
+    con, run = research
+    runs.set_state(con, run["id"], phase="withdrawn", status="revoked")
+    launch = AsyncMock()
+    with pytest.raises(HTTPException) as exc:
+        await control_run(RunCommand(con, runs.get(con, run["id"]), "resume", "request", launch))
+    assert exc.value.status_code == 409
+    assert not launch.await_count
+    assert runs.get(con, run["id"])["status"] == "revoked"

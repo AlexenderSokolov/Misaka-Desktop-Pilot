@@ -11,6 +11,7 @@ import { MisakaLogo } from './community/MisakaLogo'
 import { applyAppearance } from './Appearance'
 import '@fontsource-variable/geist'
 import '@fontsource-variable/noto-sans-sc'
+import '@fontsource-variable/noto-sans-jp'
 import './style.css'
 import './frame.css'
 import { loadState } from './recovery'
@@ -22,10 +23,15 @@ window.matchMedia('(prefers-color-scheme: light)').addEventListener('change', ()
 const offline =
   location.protocol === 'file:' ||
   (!window.misakaDesktop && new URLSearchParams(location.search).has('preview'))
-const demoHello = { serverInstanceId: 'offline', agentVersion: '预览', apiMajors: [1], capabilities: [] }
+const demoHello = (): Hello => ({
+  serverInstanceId: 'offline',
+  agentVersion: '',
+  apiMajors: [1],
+  capabilities: [],
+})
 function Gate() {
   useLocale()
-  const [hello, set] = useState<Hello | undefined>(offline ? demoHello : undefined)
+  const [hello, set] = useState<Hello | undefined>(offline ? demoHello() : undefined)
   const [code, type] = useState(''),
     [busy, wait] = useState(!offline),
     [error, msg] = useState('')
@@ -64,7 +70,7 @@ function Gate() {
           sessionStorage.removeItem('pair')
           set(undefined)
           cache.clear()
-          msg('连接已过期，请重新配对。')
+          msg(tr('连接已过期，请重新配对。'))
         }
       }),
     [],
@@ -72,7 +78,7 @@ function Gate() {
   if (hello)
     return (
       <App
-        hello={hello}
+        hello={offline ? { ...hello, agentVersion: tr('预览') } : hello}
         demo={demo}
         exit={() => {
           preview(false)
@@ -131,10 +137,10 @@ function Gate() {
               className="text-btn"
               onClick={() => {
                 preview(true)
-                set(demoHello)
+                set(demoHello())
               }}
             >
-              先体验离线示例
+              {tr('先体验离线示例')}
             </button>
           </>
         )}

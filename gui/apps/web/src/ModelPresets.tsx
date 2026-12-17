@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, err, modelLabel, type Setup } from './api'
-import { useLocale } from './locale'
+import { tr } from './locale'
 import { Alert } from './Panels'
 
 type Slot = { model: string; enabled: boolean; original?: number }
@@ -10,8 +10,6 @@ type Props = { setup: Setup; workspaceId: string; apply: (roles: Record<string, 
 const path = '/setup/model-presets'
 
 export function ModelPresets({ setup, workspaceId, apply }: Props) {
-  const language = useLocale()
-  const t = (zh: string, en: string, ja: string) => (language === 'ja' ? ja : language === 'en' ? en : zh)
   const [saved, setSaved] = useState<Saved>()
   const [item, set] = useState<Preset>()
   const [adding, add] = useState(false)
@@ -75,11 +73,7 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
         })
         apply(result.roles)
         notify(
-          t(
-            '已填入成员模型草稿。核对后保存项目设置。',
-            'Added to the role draft. Review and save project settings.',
-            '担当モデルの下書きに反映しました。確認後にプロジェクト設定を保存してください。',
-          ),
+          tr('已填入成员模型草稿。核对后保存项目设置。'),
         )
       } else {
         const data = await api.post<Saved>(
@@ -87,7 +81,7 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
           action === 'default' ? req : { ...req, aggregator: item.aggregator, advisors: item.advisors },
         )
         accept(data, req.name)
-        notify(t('本机组合已保存。', 'Preset saved locally.', '端末に保存しました。'))
+        notify(tr('本机组合已保存。'))
       }
     } catch (e) {
       fail(err(e))
@@ -106,10 +100,10 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
       <label>
         {label}
         <select value={value} aria-label={label} onChange={(e) => onChange(e.target.value)}>
-          <option value="">{t('选择模型', 'Choose model', 'モデルを選択')}</option>
+          <option value="">{tr('选择模型')}</option>
           {value && !choices.includes(value) && (
             <option value={value} disabled>
-              {modelLabel(setup, value)} · {t('不可用', 'Unavailable', '利用不可')}
+              {modelLabel(setup, value)} · {tr('不可用')}
             </option>
           )}
           {choices.map((ref) => (
@@ -123,20 +117,16 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
   }
   return (
     <details className="tool-box">
-      <summary>{t('多模型组合（MoA）', 'Model presets (MoA)', '複数モデルの組み合わせ（MoA）')}</summary>
+      <summary>{tr('多模型组合（MoA）')}</summary>
       <p className="hint">
-        {t(
-          '组合保存在本机账户。设为默认只影响 MoA 选择，不改默认对话模型。应用到项目时只填入模型分工草稿，不发请求。',
-          'Presets belong to this device. The MoA default does not change the chat model. Applying fills a role draft without sending requests.',
-          '端末に保存します。MoA の既定値は対話モデルを変更しません。プロジェクトには担当モデルの下書きだけを反映し、送信しません。',
-        )}
+        {tr('组合保存在本机账户。设为默认只影响 MoA 选择，不改默认对话模型。应用到项目时只填入模型分工草稿，不发请求。')}
       </p>
       <fieldset className="tool-box" disabled={busy}>
         {item && saved && (
           <>
             <div className="desk-line">
               <select
-                aria-label={t('切换组合', 'Choose preset', '組み合わせの選択')}
+                aria-label={tr('切换组合')}
                 value={adding ? '' : item.name}
                 disabled={dirty}
                 onChange={(e) => {
@@ -144,7 +134,7 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
                   if (found) pick(found)
                 }}
               >
-                {adding && <option value="">{t('新建组合', 'New preset', '新規作成')}</option>}
+                {adding && <option value="">{tr('新建组合')}</option>}
                 {saved.presets.map((p) => (
                   <option value={p.name} key={p.name}>
                     {p.name === saved.default ? '★ ' : ''}
@@ -161,7 +151,7 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
                   edit({ name: '', aggregator: '', enabled: true, advisors: [{ enabled: true, model: '' }] })
                 }}
               >
-                {t('新建组合', 'New preset', '新規作成')}
+                {tr('新建组合')}
               </button>
               <button
                 type="button"
@@ -169,12 +159,12 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
                 disabled={dirty || !item.enabled || item.name === saved.default}
                 onClick={() => void submit('default')}
               >
-                {t('设为 MoA 默认', 'Set as MoA default', 'MoA の既定に設定')}
+                {tr('设为 MoA 默认')}
               </button>
             </div>
             {adding && (
               <label>
-                {t('组合名', 'Preset name', '組み合わせ名')}
+                {tr('组合名')}
                 <input
                   maxLength={100}
                   value={item.name}
@@ -183,12 +173,12 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
               </label>
             )}
             {modelSelect(
-              t('汇总模型 → 总管', 'Aggregator → Coordinator', '集約モデル → 総括'),
+              tr('汇总模型 → 总管'),
               item.aggregator,
               (aggregator) => edit({ ...item, aggregator }),
             )}
             {item.advisors.map((a, i) => {
-              const label = t('顾问', 'Advisor', '助言者') + ' ' + (i + 1)
+              const label = tr('顾问') + ' ' + (i + 1)
               function update(delta: Partial<Slot>) {
                 if (item)
                   edit({
@@ -205,7 +195,7 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
                       checked={a.enabled}
                       onChange={(e) => update({ enabled: e.target.checked })}
                     />
-                    {t('启用', 'Enabled', '有効')}
+                    {tr('启用')}
                   </label>
                   <button
                     type="button"
@@ -213,7 +203,7 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
                     disabled={item.advisors.length === 1}
                     onClick={() => edit({ ...item, advisors: item.advisors.filter((_, j) => j !== i) })}
                   >
-                    {t('移除顾问', 'Remove advisor', '助言者を外す')}
+                    {tr('移除顾问')}
                   </button>
                 </div>
               )
@@ -225,7 +215,7 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
                 disabled={item.advisors.length >= 99}
                 onClick={() => edit({ ...item, advisors: [...item.advisors, { enabled: true, model: '' }] })}
               >
-                {t('添加顾问', 'Add advisor', '助言者を追加')}
+                {tr('添加顾问')}
               </button>
               <button
                 type="button"
@@ -235,7 +225,7 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
                 }
                 onClick={() => void submit(adding ? 'create' : 'edit')}
               >
-                {t('保存本机组合', 'Save preset', '組み合わせを保存')}
+                {tr('保存本机组合')}
               </button>
             </div>
             {!dirty && workspaceId && (
@@ -244,11 +234,11 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
                   <label key={i}>
                     {modelLabel(setup, a.model)} →{' '}
                     <select
-                      aria-label={t('指派顾问', 'Assign advisor', '助言担当') + ' ' + (i + 1)}
+                      aria-label={tr('指派顾问') + ' ' + (i + 1)}
                       value={members[i] || ''}
                       onChange={(e) => assign(members.map((m, j) => (i === j ? e.target.value : m)))}
                     >
-                      <option value="">{t('选择协作者', 'Choose member', '担当を選択')}</option>
+                      <option value="">{tr('选择协作者')}</option>
                       {setup.sisters.map((name) => (
                         <option key={name} value={name}>
                           {name}
@@ -259,11 +249,7 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
                 ))}
                 {!ready && (
                   <p className="hint">
-                    {t(
-                      '请为每个启用的顾问选择不同的协作者。',
-                      'Choose a different member for each active advisor.',
-                      '有効な助言者には別々の担当を選択してください。',
-                    )}
+                    {tr('请为每个启用的顾问选择不同的协作者。')}
                   </p>
                 )}
                 <button
@@ -272,7 +258,7 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
                   disabled={!ready}
                   onClick={() => void submit('prepare')}
                 >
-                  {t('填入项目分工草稿', 'Fill project role draft', '担当の下書きに反映')}
+                  {tr('填入项目分工草稿')}
                 </button>
               </>
             )}
@@ -280,8 +266,8 @@ export function ModelPresets({ setup, workspaceId, apply }: Props) {
         )}
         <button type="button" className="text-btn" onClick={() => void submit('refresh')}>
           {dirty
-            ? t('放弃组合修改并重读', 'Discard preset edits and reload', '変更を破棄して再読み込み')
-            : t('重读组合', 'Reload presets', '再読み込み')}
+            ? tr('放弃组合修改并重读')
+            : tr('重读组合')}
         </button>
       </fieldset>
       {error && <Alert text={error} />}

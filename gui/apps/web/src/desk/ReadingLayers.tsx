@@ -115,8 +115,8 @@ function Passages({
     try {
       const first = active || selection
       if (first.page > page || (first.page === page && first.start >= selection.end))
-        throw Error('请选择起点之后的文字。')
-      if (page - first.page > 15) throw Error('单次可以连续标注 16 页，更长的内容请分段标注。')
+        throw Error(tr('请选择起点之后的文字。'))
+      if (page - first.page > 15) throw Error(tr('单次可以连续标注 16 页，更长的内容请分段标注。'))
       const parts: Span[] = []
       let size = 0
       for (let n = first.page; n <= page; n++) {
@@ -126,23 +126,24 @@ function Passages({
             : (await api.get<Page>('/sources/' + url(doc.id) + '/pages/' + n + '?workspaceId=' + url(w))).text
         const chars = Array.from(raw)
         if ((n === first.page && !intact(first, chars)) || (n === page && !intact(selection, chars)))
-          throw Error('文字层已变动，请重新选取原文。')
+          throw Error(tr('文字层已变动，请重新选取原文。'))
         const start = n === first.page ? first.start : 0,
           end = n === page ? selection.end : chars.length
         const quote = chars.slice(start, end).join('')
         size += quote.length
-        if (size > 64000) throw Error('本次原文过长，请分段标注。')
-        if (!quote.trim()) throw Error('第 ' + n + ' 页没有可核对的文字，请先校订文字层。')
+        if (size > 64000) throw Error(tr('本次原文过长，请分段标注。'))
+        if (!quote.trim())
+          throw Error(tr('第 {page} 页没有可核对的文字，请先校订文字层。').replace('{page}', String(n)))
         parts.push({ page: n, start, end, quote })
       }
       const updated = [{ id: crypto.randomUUID(), parts, note: draft.note.trim() }, ...entries]
       if (JSON.stringify(updated).length > 720000)
-        throw Error('本材料划线记录已接近本机容量，请先整理旧记录。')
+        throw Error(tr('本材料划线记录已接近本机容量，请先整理旧记录。'))
       save(updated)
       edit({ note: '' })
       locate(parts[parts.length - 1])
       select(undefined)
-      notice('划线与连页批注仅留在本机。')
+      notice(tr('划线与连页批注仅留在本机。'))
     } catch (e) {
       fail(err(e))
     } finally {
@@ -153,19 +154,25 @@ function Passages({
   return (
     <details className="reading-passage">
       <summary>
-        <Highlighter size={15} /> 划线与连页批注 {entries.length ? '· ' + entries.length : ''}
-        {active ? ' · 起点在第 ' + active.page + ' 页' : ''}
+        <Highlighter size={15} /> {tr('划线与连页批注')} {entries.length ? '· ' + entries.length : ''}
+        {active ? ' ' + tr('· 起点在第 {page} 页').replace('{page}', String(active.page)) : ''}
       </summary>
       <p className="desk-caption">
-        在原文选中一段文字即可划线。跨页时先设起点，再翻到末页选中结束位置。批注只存本机。
+        {tr('在原文选中一段文字即可划线。跨页时先设起点，再翻到末页选中结束位置。批注只存本机。')}
       </p>
       <fieldset disabled={busy}>
         {active && (
           <p className="desk-quote">
-            从第 {active.page} 页「{active.quote.slice(0, 56)}」开始
+            {tr('从第 {page} 页「{quote}」开始')
+              .replace('{page}', String(active.page))
+              .replace('{quote}', active.quote.slice(0, 56))}
           </p>
         )}
-        {selection && <p className="desk-quote">已选「{selection.quote.slice(0, 64)}」</p>}
+        {selection && (
+          <p className="desk-quote">
+            {tr('已选「{quote}」').replace('{quote}', selection.quote.slice(0, 64))}
+          </p>
+        )}
         <label className="desk-field">
           {tr('划线批注')}
           <textarea
@@ -194,7 +201,7 @@ function Passages({
             </button>
           )}
           <button className="secondary" disabled={!selection} onClick={() => void record()}>
-            {active ? '划到此处' : '保存划线'}
+            {active ? tr('划到此处') : tr('保存划线')}
           </button>
         </div>
         {problem && <p role="alert">{problem}</p>}
@@ -202,9 +209,9 @@ function Passages({
       {entries.length > 2 && (
         <input
           type="search"
-          aria-label="查找划线与批注"
+          aria-label={tr('查找划线与批注')}
           value={term}
-          placeholder="按原文或批注搜索"
+          placeholder={tr('按原文或批注搜索')}
           onChange={(e) => query(e.target.value)}
         />
       )}
@@ -231,7 +238,7 @@ function Passages({
                     go(p.page)
                   }}
                 >
-                  回第 {p.page} {tr('页')}
+                  {tr('回第 {page} 页').replace('{page}', String(p.page))}
                 </button>
               ))}
             </div>
@@ -281,7 +288,7 @@ function Correction({
         const { id } = await api.post<{ id: string }>(path, { sourceId: doc.id, page, action, ...draft })
         await refresh(paths.sources(w), deskPath(w))
         edit(undefined)
-        notice('已另存校订版，默认仅本机阅读。原版和旧引文保持不变。')
+        notice(tr('已另存校订版，默认仅本机阅读。原版和旧引文保持不变。'))
         if (active.current) choose?.(id, page)
       }
     } catch (e) {
@@ -293,11 +300,11 @@ function Correction({
   return (
     <details className="reading-proof">
       <summary>
-        <ScanText size={15} /> {text.trim() ? '校订文字层' : '本机 OCR 与手工录入'}
-        {draft ? ' · 有草稿' : ''}
+        <ScanText size={15} /> {text.trim() ? tr('校订文字层') : tr('本机 OCR 与手工录入')}
+        {draft ? ' ' + tr('· 有草稿') : ''}
       </summary>
       <p className="desk-caption">
-        第 {page} 页，共 1 页。识别与校订均在本机完成。先对照原图，另存后再决定是否允许研究。
+        {tr('第 {page} 页，共 1 页。识别与校订均在本机完成。先对照原图，另存后再决定是否允许研究。').replace('{page}', String(page))}
       </p>
       <fieldset disabled={busy}>
         <div className="desk-line">
@@ -307,12 +314,12 @@ function Correction({
           {ocr ? (
             <>
               <select aria-label={tr('识别语言')} value={lang} onChange={(e) => language(e.target.value)}>
-                <option value="chi_sim+eng">简体中文和英文</option>
-                <option value="chi_sim">简体中文</option>
+                <option value="chi_sim+eng">{tr('简体中文和英文')}</option>
+                <option value="chi_sim">{tr('简体中文')}</option>
                 <option value="eng">{tr('英文')}</option>
-                {packs?.includes('jpn') && <option value="jpn">日本語</option>}
+                {packs?.includes('jpn') && <option value="jpn">{tr('日本語')}</option>}
                 {packs?.includes('jpn') && packs.includes('eng') && (
-                  <option value="jpn+eng">日本語と英語</option>
+                  <option value="jpn+eng">{tr('日本語と英語')}</option>
                 )}
               </select>
               <button className="secondary" disabled={!!draft} onClick={() => void run('ocr')}>
@@ -320,7 +327,7 @@ function Correction({
               </button>
             </>
           ) : (
-            <span className="desk-caption">未找到 Tesseract，可手工录入。</span>
+            <span className="desk-caption">{tr('未找到 Tesseract，可手工录入。')}</span>
           )}
         </div>
         <label className="desk-field">
@@ -334,7 +341,7 @@ function Correction({
             }
           />
         </label>
-        {draft && draft.base !== row.base && <p role="alert">原文字层已更新，请复制校订后重新核对。</p>}
+        {draft && draft.base !== row.base && <p role="alert">{tr('原文字层已更新，请复制校订后重新核对。')}</p>}
         <div className="desk-line">
           {draft && (
             <button className="text-btn" onClick={() => edit(undefined)}>
@@ -350,7 +357,7 @@ function Correction({
           </button>
         </div>
       </fieldset>
-      {busy && <p role="status">正在处理本页，请稍候…</p>}
+      {busy && <p role="status">{tr('正在处理本页，请稍候…')}</p>}
       {warning && <p role="alert">{warning}</p>}
     </details>
   )
@@ -374,13 +381,13 @@ export function ReadingLayers(props: Props & { marks: ReturnType<typeof usePassa
     <div className="reading-layers">
       <details onToggle={(e) => expand(e.currentTarget.open)}>
         <summary>
-          <BookOpen size={15} /> 目录与纸面页码
+          <BookOpen size={15} /> {tr('目录与纸面页码')}
         </summary>
-        <p className="desk-caption">目录按本页标题或首行生成。前面为文件页，印刷页另列。</p>
+        <p className="desk-caption">{tr('目录按本页标题或首行生成。前面为文件页，印刷页另列。')}</p>
         <input
           type="search"
           aria-label={tr('筛选本组目录')}
-          placeholder="查本组标题、页码或正文首行"
+          placeholder={tr('查本组标题、页码或正文首行')}
           value={term}
           onChange={(e) => type(e.target.value)}
         />
@@ -404,11 +411,11 @@ export function ReadingLayers(props: Props & { marks: ReturnType<typeof usePassa
                   >
                     <small>
                       {p.page}
-                      {p.label ? ' · 印刷 ' + p.label : ''}
+                      {p.label ? ' ' + tr('· 印刷 {page}').replace('{page}', p.label) : ''}
                     </small>
                     <span>
                       {p.heading || p.lead}
-                      {p.corrected ? ' · 校订' : ''}
+                      {p.corrected ? ' ' + tr('· 校订') : ''}
                     </span>
                   </button>
                 ))}
@@ -416,12 +423,12 @@ export function ReadingLayers(props: Props & { marks: ReturnType<typeof usePassa
             <div className="desk-line">
               {start > 1 && (
                 <button className="text-btn" onClick={() => move(start - 80)}>
-                  前 80 页
+                  {tr('前 80 页')}
                 </button>
               )}
               {data.next && (
                 <button className="text-btn" onClick={() => move(data.next!)}>
-                  后 80 页
+                  {tr('后 80 页')}
                 </button>
               )}
             </div>
@@ -441,7 +448,7 @@ export function ReadingLayers(props: Props & { marks: ReturnType<typeof usePassa
       )}
       {data?.imageId && (
         <button className="text-btn" onClick={() => choose?.(data.imageId!, page)}>
-          查看原版第 {page} {tr('页')}
+          {tr('查看原版第 {page} 页').replace('{page}', String(page))}
         </button>
       )}
     </div>

@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api, cache, err, id, paths, refresh, saveBlob, ServiceError, url, type Notify } from '../api'
+import { tr } from '../locale'
 
 type NoteFields = { sourceId: string; page: number; quote: string; text: string; question: string }
 export type PageRange = { first: number; last: number }
@@ -93,7 +94,13 @@ export type Issue = {
   check?: string
   checkedBy?: string
 }
-export type IssueCheck = { index: number; decision: '修订' | '保留' | '暂不采纳' | '待核'; reason: string }
+export const pendingIssueDecision = '待核'
+export const issueDecisions = [pendingIssueDecision, '修订', '保留', '暂不采纳'] as const
+export type IssueCheck = {
+  index: number
+  decision: (typeof issueDecisions)[number]
+  reason: string
+}
 export type Draft = {
   version: number
   body: string
@@ -257,8 +264,10 @@ export function deskError(error: unknown) {
   )
     return message
   const status = code ?? (error instanceof ServiceError ? String(error.status) : '')
-  const hint = status === '401' || status === '403' ? '请核对接入设置和授权。' : '请核对服务状态和本次用量。'
-  return '请求未完成' + (status ? '（HTTP ' + status + '）' : '') + '。' + hint
+  const hint = status === '401' || status === '403' ? tr('请核对接入设置和授权。') : tr('请核对服务状态和本次用量。')
+  return status
+    ? tr('请求未完成（HTTP {status}）。{hint}').replace('{status}', status).replace('{hint}', hint)
+    : tr('请求未完成。{hint}').replace('{hint}', hint)
 }
 const newest = (prior: DeskState | undefined, next: DeskState) =>
   prior && prior.revision > next.revision ? prior : next
@@ -291,10 +300,11 @@ export function useDeskActions(w: string, revision: number, notice: Notify) {
     } catch (e) {
       if (e instanceof ServiceError && e.status === 409) {
         await refresh(path, paths.sources(w), paths.setup)
-        notice(deskError(e) + ' · 请核对刷新后的内容再操作。', true)
+        notice(deskError(e) + ' ' + tr('· 请核对刷新后的内容再操作。'), true)
       } else {
         notice(
-          deskError(e) + (e instanceof ServiceError && e.status < 500 ? '' : ' 请刷新核对结果，未自动重发。'),
+          deskError(e) +
+            (e instanceof ServiceError && e.status < 500 ? '' : ' ' + tr('请刷新核对结果，未自动重发。')),
           true,
         )
       }
@@ -335,7 +345,9 @@ export function useDeskActions(w: string, revision: number, notice: Notify) {
 }
 
 export function scope(first: number, last: number) {
-  return first === last ? '第 ' + first + ' 页' : '第 ' + first + '–' + last + ' 页'
+  return first === last
+    ? tr('第 {page} 页').replace('{page}', String(first))
+    : tr('第 {first}–{last} 页').replace('{first}', String(first)).replace('{last}', String(last))
 }
 export function allowed(plan: PageRange & { ranges?: PageRange[] }) {
   return plan.ranges?.length ? plan.ranges : [{ first: plan.first, last: plan.last }]
@@ -360,7 +372,7 @@ export function covers(ranges: PageRange[], note: PrivateNote) {
   )
 }
 export const pageList = (ranges: PageRange[]) =>
-  ranges.map(({ first, last }) => scope(first, last)).join('、')
+  ranges.map(({ first, last }) => scope(first, last)).join(tr('、'))
 export function excerpt(ranges: PageRange[]) {
   const selection: PageRange[] = []
   let count = 4

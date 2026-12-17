@@ -551,3 +551,25 @@ def test_inflight_disconnect_never_implies_write_declined(api, monkeypatch):
         == 502
     )
     assert c.get(path).json()["history"][0]["state"] == "unknown"
+
+
+def test_expired_preview_confirmation_is_refused_and_executes_once(api, monkeypatch):
+    from types import SimpleNamespace
+
+    c, path, _ = api
+    clock = [1_700_000_000.0]
+    monkeypatch.setattr(tools, "time", SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0]))
+    payload = {"action": "preview", "tool": "files.export", "args": {"title": "旧确认", "text": "正文"}}
+    op = c.post(path, json=payload).json()
+    clock[0] += 901
+    assert (
+        c.post(path, json={"action": "confirm", "id": op["id"], "digest": op["digest"]}).status_code
+        == 409
+    )
+    assert c.get(path).json()["history"] == [] or all(
+        item["state"] != "done" for item in c.get(path).json()["history"]
+    )
+    fresh = c.post(path, json=payload).json()
+    done = c.post(path, json={"action": "confirm", "id": fresh["id"], "digest": fresh["digest"]})
+    assert done.status_code == 200 and done.json()["state"] == "done"
+    assert done.json()["result"]["title"] == "旧确认"

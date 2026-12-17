@@ -1,4 +1,4 @@
-import { tr } from './locale'
+import { tr, useLocale } from './locale'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   PanelLeftClose,
@@ -88,6 +88,7 @@ type BarProps = {
   children: ReactNode
 }
 export function AppBar({ project, work, folded, toggle, back, forward, children }: BarProps) {
+  useLocale()
   const [focused, setFocused] = useState(() => document.hasFocus())
   useEffect(() => {
     const sync = () => setFocused(document.hasFocus())
@@ -101,7 +102,7 @@ export function AppBar({ project, work, folded, toggle, back, forward, children 
   return (
     <div className="appbar" data-focus={focused}>
       <Tool
-        label={folded ? '展开侧栏' : '收起侧栏'}
+        label={folded ? tr('展开侧栏') : tr('收起侧栏')}
         icon={folded ? PanelLeftOpen : PanelLeftClose}
         action={toggle}
       />

@@ -1,10 +1,12 @@
 # Misaka Desktop 与 CLI 操作对照
 
-按本仓的注册表核对了 32 个顶层命令，其中有 4 个随包扩展命令。下表另列 151 个命令操作与读法。交互终端有 41 个固定斜杠名称，另有参数变体和动态入口。桌面动作目录有 47 项。各入口含义有重叠，不能相加计算覆盖率。
+按本仓的注册表核对了 32 个顶层命令，其中有 4 个随包扩展命令。下表另列 151 个命令操作与读法。交互终端有 41 个固定斜杠名称，另有参数变体和动态入口。桌面动作目录有 47 项，Skills typed 操作目录有 57 项。各入口含义有重叠，不能相加计算覆盖率。
 
 在输入框中输入 `/` 查看可用动作，具体选项取决于本机服务版本、项目、文献和会话。“直达”表示有对应的用户操作。“局部”只支持列明的用途。“代理”表示由桌面或操作系统承担相近的功能。“待补”表示缺少对应功能。“受限”表示有意限制权限。本表按代码登记，实际通过的场景另看验收结果。
 
 CLI 读取 cli/app.py 的实际解析器和 extensions.commands()。随包命令为 doctor、lcm、mcp、read。按实际参数统计，skills 去重后有 57 项操作，web 有 20 项。LCM 按首层操作登记，内部维护参数仍以该命令的帮助为准。
+
+Web 的 20 项操作与 MCP 账户/工具能力由 `/api/v1/service-catalog` 分开发布，不合并为一个覆盖率数字。Web 配置写入与 MCP 工具写入统一使用 preview → confirmation → execute；未知结果先回查，不自动重发。
 
 ## 顶层命令
 
@@ -46,14 +48,14 @@ CLI 读取 cli/app.py 的实际解析器和 extensions.commands()。随包命令
 |---|---|---|---|
 | `setup`　`model`、`sisters`、`skills`、`documents`、`research`、`project` | 局部 | `/settings` | 可从各设置页进入。角色和材料管理范围见下文。 |
 | `setup`　`environment` | 代理 | `/doctor` | 安装版内置运行环境，提供诊断。 |
-| `setup`　`web` | 待补 | — | 完整网络服务设置尚未迁入。 |
+| `setup`　`web` | 局部 | `/mcp` | 网络服务设置、提供者与账户由桌面 typed 服务逐项预览确认。 |
 | `task`　`add`、`start` | 局部 | `/task` | 可指定成员和前置依赖，发送前预览。未覆盖 CLI 所有参数。 |
 | `task`　`ID --delete` | 受限 | — | 保留历史记录。 |
 | `net`　`status`、`panes`、`explain` | 待补 | — | 未展示外部守护进程和窗格。 |
 | `net`　`read`、`send`、`close`、`stop`、`run-card` | 受限 | — | 不控制外部终端进程。 |
 | `trace`　`last`、`show`、`analyze` | 局部 | `/usage` | 只展示当前工作台的用量与上下文记录。 |
 | `research`　`verify` | 局部 | `/doc verify`、`/project` | 可核对原句或获准项目记录，不等于全部离线报告审查。 |
-| `web`　`configure`、`status`、`set`、`unset`、`providers`、`setup`、`enable`、`disable`、`accounts`、`login`、`logout` | 待补 | `/mcp` | 现有连接不等于 CLI Web 后端及其账户系统。 |
+| `web`　`configure`、`status`、`set`、`unset`、`providers`、`setup`、`enable`、`disable`、`accounts`、`login`、`logout` | 局部 | `/mcp` | Web 20 项单独登记；本机读取零调用，配置写入逐次预览确认，登录只走官方通道。 |
 | `web`　`browser-status`、`browser-providers`、`browser-setup`、`browser-install`、`browser-connect`、`browser-disconnect`、`gateway-login`、`gateway-logout`、`gateway-status` | 受限 | — | 不接管外部浏览器与网关会话。 |
 | `moa`　`list`、`configure` | 局部 | `/moa` | 显示、编辑和设定默认组合，不会隐式执行模型请求。 |
 | `moa`　`delete` | 受限 | — | 桌面不直接物理清除组合。 |
@@ -78,11 +80,11 @@ CLI 读取 cli/app.py 的实际解析器和 extensions.commands()。随包命令
 | `lcm`　`clear`、`repair`、`import`、`rotate`、`externalize-backfill`、`state-embedding-backfill` | 受限 | — | 内部存储变更操作不直接暴露。 |
 | `skills`　`list`、`pending`、`approve`、`reject`、`ledger`、`rollback`、`usage`、`audit`、`setup` | 局部 | `/skills` | 查看、审核、版本与使用记录仅限工作台项目。 |
 | `skills`　`hub-browse`、`hub-inspect`、`hub-install`、`hub-installed`、`hub-search`、`hub-uninstall`、`hub-update`、`hub-update-check` | 局部 | `/skills` | 精选方法和可审查的 GitHub 方法，未涵盖所有 CLI 仓库。 |
-| `skills`　`scan`、`mode`、`adopt`、`pin`、`unpin`、`archive`、`restore`、`optional-list`、`optional-restore` | 待补 | `/skills` | 不把界面置顶、停用或回退视作 CLI 文件操作。 |
-| `skills`　`sync-on`、`sync-off`、`sync-device`、`sync-pull`、`sync-push`、`sync-status`、`org-clear`、`org-propose`、`org-pull` | 待补 | — | 设备同步和组织管理未接入。 |
-| `skills`　`curator-status`、`curator-run`、`curator-pause`、`curator-resume`、`generation-activate`、`generation-status` | 待补 | — | 整理任务和批次激活未接入。 |
-| `skills`　`backup`、`backups`、`restore-backup`、`hub-snapshot-export`、`hub-snapshot-import` | 待补 | — | 应用备份不等于方法仓库快照。 |
-| `skills`　`tap-add`、`tap-list`、`tap-remove`、`bundled-diff`、`bundled-modified`、`bundled-opt-in`、`bundled-opt-out`、`bundled-remove`、`bundled-reset`、`bundled-sync` | 待补 | — | 额外分发源与内置文件同步未接入。 |
+| `skills`　`scan`、`mode`、`adopt`、`pin`、`unpin`、`archive`、`restore`、`optional-list`、`optional-restore` | 局部 | `/skills` | 服务层已接入；变更先预览确认，归档与恢复保留原字节和回执。 |
+| `skills`　`sync-on`、`sync-off`、`sync-device`、`sync-pull`、`sync-push`、`sync-status`、`org-clear`、`org-propose`、`org-pull` | 局部 | `/skills` | 设备与组织范围在预览中明示；远端操作需确认精确来源，未知结果不重放。 |
+| `skills`　`curator-status`、`curator-run`、`curator-pause`、`curator-resume`、`generation-activate`、`generation-status` | 局部 | `/skills` | 整理与批次激活复用 core 状态、备份和 writer generation；模型辅助整理默认关闭。 |
+| `skills`　`backup`、`backups`、`restore-backup`、`hub-snapshot-export`、`hub-snapshot-import` | 局部 | `/skills` | 备份、快照与恢复复用现有角色存储和事务，不另建技能数据库。 |
+| `skills`　`tap-add`、`tap-list`、`tap-remove`、`bundled-diff`、`bundled-modified`、`bundled-opt-in`、`bundled-opt-out`、`bundled-remove`、`bundled-reset`、`bundled-sync` | 局部 | `/skills` | 第三方来源与随包文件变更先预览；服务不接受任意目录或脚本执行。 |
 | `skills`　`hub-publish` | 受限 | — | 不发布第三方代码或替作者公开投稿。 |
 
 ## 交互式斜杠命令
@@ -190,57 +192,121 @@ CLI 读取 cli/app.py 的实际解析器和 extensions.commands()。随包命令
 
 ## 桌面动作目录
 
-记录动作编号、输入框入口及目录声明的第一步。打开功能后仍需按各自规则确认发送和写入。
+记录动作编号、输入框入口、工作台路径及目录声明的第一步。完整 typed 参数、模型、权限、费用、接收者、执行与恢复字段由 `/api/v1/actions` 返回；打开功能后仍需按各自规则确认发送和写入。契约示例见 [动作契约](action-contracts.md)。
 
-| 动作 ID | 调用 | 名称 | 第一步 |
-|---|---|---|---|
-| `appearance` | `/theme` | 外观与背景 | 打开或选择 |
-| `board` | `/board` | 项目与待办 | 打开或选择 |
-| `bundles` | `/bundles` | 方法组合 | 打开或选择 |
-| `chat` | `/chat` | 对话 | 打开或选择 |
-| `connections` | `/mcp` | 资料连接与工具 | 打开或选择 |
-| `doc.add` | `/doc add` | 导入文献 | 打开或选择 |
-| `doc.list` | `/doc list` | 材料库 | 打开或选择 |
-| `doc.verify` | `/doc verify` | 逐字核对引文 | 本机读取 |
-| `extract` | `/find` | 本地检索 | 打开或选择 |
-| `feedback` | `/feedback` | 反馈与建议 | 打开或选择 |
-| `help` | `/help` | 互动教程 | 打开或选择 |
-| `links` | `/project` | 连接已有 CLI 项目 | 打开或选择 |
-| `maintenance` | `/doctor` | 诊断与更新 | 打开或选择 |
-| `market` | `/skills` | 插件市场 | 打开或选择 |
-| `model.presets` | `/moa` | 多模型协作预设 | 打开或选择 |
-| `models` | `/model` | 模型与服务 | 打开或选择 |
-| `read` | `/read` | 原文与共读 | 打开或选择 |
-| `read.compare` | `/read compare` | 比较文献与阅读分支 | 打开或选择 |
-| `read.generate` | `/read generate` | 继续提问 | 打开或选择 |
-| `read.overview` | `/read overview` | 快速了解 | 打开或选择 |
-| `read.presuppose` | `/read presuppose` | 追问前提 | 打开或选择 |
-| `read.reconstruct` | `/read reconstruct` | 梳理论证 | 打开或选择 |
-| `read.reread` | `/read reread` | 重读 | 打开或选择 |
-| `read.transform` | `/read transform` | 换角度 | 打开或选择 |
-| `read.translate` | `/read translate` | 理论转译 | 打开或选择 |
-| `research` | `/research` | 新建研究 | 打开或选择 |
-| `research.deep` | `/research deep` | 深度研究 | 打开或选择 |
-| `research.graph` | `/research graph` | 多分支研究与并行复核 | 打开或选择 |
-| `research.history` | `/research status` | 研究进度与历史 | 打开或选择 |
-| `search.all` | `/search` | 跨项目搜索 | 打开或选择 |
-| `session.carry` | `/new --carry` | 带摘要新开对话 | 打开或选择 |
-| `session.clone` | `/clone` | 复制整段对话 | 会话操作 |
-| `session.compact` | `/compact` | 手动压缩上下文 | 会话操作 |
-| `session.copy` | `/copy` | 复制最后回复 | 打开或选择 |
-| `session.export` | `/export` | 导出对话 | 打开或选择 |
-| `session.fork` | `/fork` | 从一轮对话分支 | 会话操作 |
-| `session.new` | `/new` | 新对话 | 打开或选择 |
-| `session.organize` | `/name` | 整理对话与摘要 | 打开或选择 |
-| `session.resume` | `/resume` | 查找对话 | 打开或选择 |
-| `session.tree` | `/tree` | 原生会话树 | 本机读取 |
-| `session.usage` | `/usage` | 上下文与用量 | 打开或选择 |
-| `settings` | `/settings` | 设置 | 打开或选择 |
-| `sister` | `/sister` | 联系成员 | 打开或选择 |
-| `skill` | `/skill` | 使用研究方法 | 打开或选择 |
-| `task` | `/task` | 项目任务板 | 打开或选择 |
-| `team` | `/create` | 成员与协作 | 打开或选择 |
-| `thinking` | `/thinking` | 推理强度与窗口 | 打开或选择 |
+| 动作 ID | 调用 | 名称 | 参数 | 模型 | 费用 | 接收者 | 工作台路径 | 第一步 |
+|---|---|---|---|---|---|---|---|---|
+| `appearance` | `/theme` | 外观与背景 | — | 不需要 | 零调用 | local | `/theme` | 打开或选择 |
+| `board` | `/board` | 项目与待办 | — | 不需要 | 零调用 | local | `/board` | 打开或选择 |
+| `bundles` | `/bundles` | 方法组合 | `bundleId` | 不需要 | 零调用 | local | `/bundles` | 打开或选择 |
+| `chat` | `/chat` | 对话 | `text`、`sourceIds`、`model`、`generationSettings`、`expectedProvider`、`expectedModel` | 需要 | 可能调用 | external | `/chat` | 打开或选择 |
+| `connections` | `/mcp` | 资料连接与工具 | `connectionId` | 不需要 | 零调用 | external | `/mcp` | 打开或选择 |
+| `doc.add` | `/doc add` | 导入文献 | — | 不需要 | 零调用 | local | `/doc add` | 打开或选择 |
+| `doc.list` | `/doc list` | 材料库 | — | 不需要 | 零调用 | local | `/doc list` | 打开或选择 |
+| `doc.verify` | `/doc verify` | 逐字核对引文 | `sourceIds`、`quote` | 不需要 | 零调用 | local | `/doc verify` | 本机读取 |
+| `extract` | `/find` | 本地检索 | `text`、`sourceIds` | 不需要 | 零调用 | local | `/find` | 打开或选择 |
+| `feedback` | `/feedback` | 反馈与建议 | `title`、`steps`、`actual`、`expected`、`kind`、`category` | 不需要 | 零调用 | external | `/feedback` | 打开或选择 |
+| `help` | `/help` | 互动教程 | — | 不需要 | 零调用 | local | `/help` | 打开或选择 |
+| `links` | `/project` | 连接已有 CLI 项目 | `directoryGrant` | 不需要 | 零调用 | local | `/project` | 打开或选择 |
+| `maintenance` | `/doctor` | 诊断与更新 | — | 不需要 | 零调用 | local | `/doctor` | 打开或选择 |
+| `market` | `/skills` | 插件市场 | `query` | 不需要 | 零调用 | external | `/skills` | 打开或选择 |
+| `model.presets` | `/moa` | 多模型协作预设 | `presetId` | 不需要 | 零调用 | local | `/moa` | 打开或选择 |
+| `models` | `/model` | 模型与服务 | `model` | 不需要 | 零调用 | local | `/model` | 打开或选择 |
+| `read` | `/read` | 原文与共读 | `sourceIds`、`question`、`readingId`、`nodeId`、`focus`、`lenses`、`using`、`limit`、`model` | 需要 | 可能调用 | external | `/read` | 打开或选择 |
+| `read.compare` | `/read compare` | 比较文献与阅读分支 | `sourceIds`、`question`、`readingId`、`nodeId`、`focus`、`lenses`、`using`、`limit`、`model` | 需要 | 可能调用 | external | `/read compare` | 打开或选择 |
+| `read.generate` | `/read generate` | 继续提问 | `sourceIds`、`question`、`readingId`、`nodeId`、`focus`、`lenses`、`using`、`limit`、`model` | 需要 | 可能调用 | external | `/read generate` | 打开或选择 |
+| `read.overview` | `/read overview` | 快速了解 | `sourceIds`、`question`、`readingId`、`nodeId`、`focus`、`lenses`、`using`、`limit`、`model` | 需要 | 可能调用 | external | `/read overview` | 打开或选择 |
+| `read.presuppose` | `/read presuppose` | 追问前提 | `sourceIds`、`question`、`readingId`、`nodeId`、`focus`、`lenses`、`using`、`limit`、`model` | 需要 | 可能调用 | external | `/read presuppose` | 打开或选择 |
+| `read.reconstruct` | `/read reconstruct` | 梳理论证 | `sourceIds`、`question`、`readingId`、`nodeId`、`focus`、`lenses`、`using`、`limit`、`model` | 需要 | 可能调用 | external | `/read reconstruct` | 打开或选择 |
+| `read.reread` | `/read reread` | 重读 | `sourceIds`、`question`、`readingId`、`nodeId`、`focus`、`lenses`、`using`、`limit`、`model` | 需要 | 可能调用 | external | `/read reread` | 打开或选择 |
+| `read.transform` | `/read transform` | 换角度 | `sourceIds`、`question`、`readingId`、`nodeId`、`focus`、`lenses`、`using`、`limit`、`model` | 需要 | 可能调用 | external | `/read transform` | 打开或选择 |
+| `read.translate` | `/read translate` | 理论转译 | `sourceIds`、`question`、`readingId`、`nodeId`、`focus`、`lenses`、`using`、`limit`、`model` | 需要 | 可能调用 | external | `/read translate` | 打开或选择 |
+| `research` | `/research` | 新建研究 | `question`、`sourceIds`、`maxCalls`、`maxNodes`、`maxDepth`、`parallel`、`sisterParallel`、`outputLanguage` | 需要 | 可能调用 | external | `/research` | 打开或选择 |
+| `research.deep` | `/research deep` | 深度研究 | `question`、`sourceIds`、`maxCalls`、`maxNodes`、`maxDepth`、`parallel`、`sisterParallel`、`outputLanguage` | 需要 | 可能调用 | external | `/research deep` | 打开或选择 |
+| `research.graph` | `/research graph` | 多分支研究与并行复核 | `question`、`sourceIds`、`maxCalls`、`maxNodes`、`maxDepth`、`parallel`、`sisterParallel`、`outputLanguage`、`mode` | 需要 | 可能调用 | external | `/research graph` | 打开或选择 |
+| `research.history` | `/research status` | 研究进度与历史 | `runId` | 不需要 | 零调用 | local | `/research status` | 打开或选择 |
+| `search.all` | `/search` | 跨项目搜索 | `term` | 不需要 | 零调用 | local | `/search` | 打开或选择 |
+| `session.carry` | `/new --carry` | 带摘要新开对话 | `summary` | 不需要 | 零调用 | local | `/new --carry` | 打开或选择 |
+| `session.clone` | `/clone` | 复制整段对话 | — | 不需要 | 零调用 | local | `/clone` | 会话操作 |
+| `session.compact` | `/compact` | 手动压缩上下文 | `summary` | 不需要 | 零调用 | local | `/compact` | 会话操作 |
+| `session.copy` | `/copy` | 复制最后回复 | — | 不需要 | 零调用 | local | `/copy` | 打开或选择 |
+| `session.export` | `/export` | 导出对话 | — | 不需要 | 零调用 | local | `/export` | 打开或选择 |
+| `session.fork` | `/fork` | 从一轮对话分支 | `entryId` | 不需要 | 零调用 | local | `/fork` | 会话操作 |
+| `session.new` | `/new` | 新对话 | `title` | 不需要 | 零调用 | local | `/new` | 打开或选择 |
+| `session.organize` | `/name` | 整理对话与摘要 | `title` | 不需要 | 零调用 | local | `/name` | 打开或选择 |
+| `session.resume` | `/resume` | 查找对话 | `query` | 不需要 | 零调用 | local | `/resume` | 打开或选择 |
+| `session.tree` | `/tree` | 原生会话树 | — | 不需要 | 零调用 | local | `/tree` | 本机读取 |
+| `session.usage` | `/usage` | 上下文与用量 | — | 不需要 | 零调用 | local | `/usage` | 打开或选择 |
+| `settings` | `/settings` | 设置 | — | 不需要 | 零调用 | local | `/settings` | 打开或选择 |
+| `sister` | `/sister` | 联系成员 | `member`、`text`、`taskId`、`carry` | 需要 | 可能调用 | member | `/sister` | 打开或选择 |
+| `skill` | `/skill` | 使用研究方法 | `methodId` | 不需要 | 零调用 | local | `/skill` | 打开或选择 |
+| `task` | `/task` | 项目任务板 | `taskId` | 不需要 | 零调用 | local | `/task` | 打开或选择 |
+| `team` | `/create` | 成员与协作 | `member`、`title`、`body`、`model`、`generationSettings` | 需要 | 可能调用 | member | `/create` | 打开或选择 |
+| `thinking` | `/thinking` | 推理强度与窗口 | `generationSettings` | 不需要 | 零调用 | local | `/thinking` | 打开或选择 |
+
+## Skills 操作目录
+
+目录与 CLI 的 57 个 Skills 操作逐一核对。参数列中的“必填”属于服务 API；CLI 自有参数仍以帮助为准。所有变更都先预览再确认执行，回执按请求编号幂等；未知结果只登记，不自动重放。
+
+| 操作 | 参数 | 权限 | 费用 | 接收者 | GUI 路径 | 执行模式 | 恢复规则 | 支持状态 |
+|---|---|---|---|---|---|---|---|---|
+| `adopt` | `name（必填）` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | usage-state-reversible | 已支持 |
+| `approve` | `name（必填）` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `archive` | `name（必填）` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | archive-restore | 已支持 |
+| `audit` | `name（必填）` | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `backup` | `reason`、`protect_ids` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | backup-restore | 已支持 |
+| `backups` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `bundled-diff` | `name（必填）` | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `bundled-modified` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `bundled-opt-in` | — | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | configuration-reversible | 已支持 |
+| `bundled-opt-out` | — | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | configuration-reversible | 已支持 |
+| `bundled-remove` | `dry_run` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `bundled-reset` | `name（必填）`、`restore` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `bundled-sync` | — | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `curator-pause` | — | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | configuration-reversible | 已支持 |
+| `curator-resume` | — | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | configuration-reversible | 已支持 |
+| `curator-run` | `dry_run`、`consolidate` | local.read、local.write | 模型可选、计费=provider | role-skills | `/skills` | 预览→确认→执行 | backup-restore | 已支持 |
+| `curator-status` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `generation-activate` | `expected_digest（必填）` | local.read、local.write | 无 | role-skills | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `generation-status` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `hub-browse` | — | local.read | 无 | local | `/skills` | 只读 | none | 局部支持：桌面浏览只读本机市场缓存；自动刷新沿用现有 market 缓存策略。 |
+| `hub-inspect` | `name`、`location` | local.read | 网络读取 | selected-market-sources | `/skills` | 只读 | none | 已支持 |
+| `hub-install` | `name（必填）`、`version`、`category`、`force`、`source` | local.read、network.read | 网络读取 | role-skills | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `hub-installed` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `hub-publish` | `name（必填）`、`repo（必填）` | local.read、local.write、network.read、network.write | 网络写入、计费=remote | github-public | `/skills` | 预览→确认→执行 | remote-manual | 受限：服务不执行第三方代码，也不替作者公开投稿；仅保留 CLI 的受限登记。 |
+| `hub-search` | `query（必填）`、`online` | local.read | 网络读取 | selected-market-sources | `/skills` | 只读 | none | 已支持 |
+| `hub-snapshot-export` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `hub-snapshot-import` | `snapshot（必填）`、`force` | local.read、network.read | 网络读取 | role-skills | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `hub-uninstall` | `name（必填）` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `hub-update` | `name（必填）`、`force`、`source` | local.read、network.read | 网络读取 | role-skills | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `hub-update-check` | `source` | local.read、network.read | 网络读取 | selected-market-sources | `/skills` | 只读 | none | 已支持 |
+| `ledger` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `list` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `mode` | `name=off|forbid|ask|allow` | local.read、local.write | 无 | local | `/settings` | 只读或预览→确认→执行 | configuration-reversible | 已支持 |
+| `optional-list` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `optional-restore` | `name（必填）`、`restore` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `org-clear` | — | local.read、local.write | 无 | role-skills | `/skills` | 预览→确认→执行 | configuration-reversible | 已支持 |
+| `org-propose` | `name（必填）`、`remote_origin` | local.read、local.write、network.read、network.write | 网络写入、计费=remote | configured-organization | `/skills` | 预览→确认→执行 | remote-reconciliation | 已支持 |
+| `org-pull` | `remote_origin` | local.read、network.read | 网络读取 | configured-organization | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `pending` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `pin` | `name（必填）` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | usage-state-reversible | 已支持 |
+| `reject` | `name（必填）` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | pending-record | 已支持 |
+| `restore` | `name（必填）` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | archive-restore | 已支持 |
+| `restore-backup` | `name（必填）` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | backup-restore | 已支持 |
+| `rollback` | `name（必填）` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `scan` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `setup` | `name（必填）` | local.read | 无 | local | `/skills` | 只读 | none | 局部支持：服务只读检查依赖与凭据状态，不收集密钥或运行安装脚本。 |
+| `sync-device` | `name（必填）` | local.read、local.write | 无 | configured-sync-service | `/skills` | 预览→确认→执行 | configuration-reversible | 已支持 |
+| `sync-off` | `name（必填）` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | usage-state-reversible | 已支持 |
+| `sync-on` | `name（必填）` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | usage-state-reversible | 已支持 |
+| `sync-pull` | `remote_origin` | local.read、network.read | 网络读取 | configured-sync-service | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `sync-push` | `remote_origin` | local.read、local.write、network.read、network.write | 网络写入、计费=remote | configured-sync-service | `/skills` | 预览→确认→执行 | remote-reconciliation | 已支持 |
+| `sync-status` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `tap-add` | `name（必填）`、`category` | local.read、local.write | 无 | role-skills | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `tap-list` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
+| `tap-remove` | `name（必填）` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | ledger-rollback | 已支持 |
+| `unpin` | `name（必填）` | local.read、local.write | 无 | local | `/skills` | 预览→确认→执行 | usage-state-reversible | 已支持 |
+| `usage` | — | local.read | 无 | local | `/skills` | 只读 | none | 已支持 |
 
 ## 复核
 

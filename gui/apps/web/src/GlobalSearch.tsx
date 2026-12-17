@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, err, type Workspace } from './api'
 import { Dialog } from './Panels'
-import { useLocale } from './locale'
+import { tr, useLocale } from './locale'
 export type Result = {
   workspace: string
   kind: string
@@ -16,24 +16,25 @@ export type Result = {
 type Results = { items: Result[]; limited: boolean; skipped: number; pages: number }
 export function GlobalSearch({
   projects,
+  initial = '',
   close,
   go,
 }: {
   projects: Workspace[]
+  initial?: string
   close: () => void
   go: (r: Result) => void
 }) {
-  const [term, type] = useState(''),
+  const [term, type] = useState(initial),
     [privateNotes, include] = useState(false),
     [fullText, full] = useState(true),
     [archives, all] = useState(false)
   const [hits, set] = useState<Results>(),
     [busy, wait] = useState(false),
     [error, warn] = useState('')
-  const lang = useLocale()
-  const t = (z: string, e: string, j: string) => (lang === 'ja' ? j : lang === 'en' ? e : z)
+  useLocale()
   return (
-    <Dialog title={t('跨项目搜索', 'Search projects', 'プロジェクト横断検索')} close={close} wide>
+    <Dialog title={tr('跨项目搜索')} close={close} wide>
       <form
         className="issue-form"
         onSubmit={async (e) => {
@@ -56,13 +57,13 @@ export function GlobalSearch({
             type="search"
             autoFocus
             disabled={busy}
-            aria-label={t('关键词', 'Keywords', 'キーワード')}
+            aria-label={tr('关键词')}
             maxLength={128}
             value={term}
             onChange={(e) => type(e.target.value)}
           />
           <button className="primary" disabled={busy || !term.trim()}>
-            {t('本机查找', 'Search locally', '端末で検索')}
+            {tr('本机查找')}
           </button>
         </div>
         <div className="desk-line">
@@ -73,7 +74,7 @@ export function GlobalSearch({
               disabled={busy}
               onChange={(e) => full(e.target.checked)}
             />
-            {t('材料全文', 'Source text', '資料全文')}
+            {tr('材料全文')}
           </label>
           <label>
             <input
@@ -85,7 +86,7 @@ export function GlobalSearch({
                 include(e.target.checked)
               }}
             />
-            {t('包含我的私注', 'My private notes', '個人メモを含む')}
+            {tr('包含我的私注')}
           </label>
           <label>
             <input
@@ -97,7 +98,7 @@ export function GlobalSearch({
                 all(e.target.checked)
               }}
             />
-            {t('已归档项目', 'Archived projects', 'アーカイブ済み')}
+            {tr('已归档项目')}
           </label>
         </div>
       </form>
@@ -105,10 +106,11 @@ export function GlobalSearch({
       {hits && (
         <>
           <p>
-            {hits.items.length} {t('条结果', 'results', '件')} · {hits.pages} {t('页', 'pages', 'ページ')}
-            {hits.skipped > 0 && ' · ' + hits.skipped + t('个项目不完整', ' incomplete projects', '件未完了')}
-            {hits.limited &&
-              t(' · 达到检索上限，请缩小范围', ' · Search limit reached', ' · 検索上限に達しました')}
+            {tr('{count} 条结果 · {pages} 页')
+              .replace('{count}', String(hits.items.length))
+              .replace('{pages}', String(hits.pages))}
+            {hits.skipped > 0 && ' ' + tr('· {count} 个项目不完整').replace('{count}', String(hits.skipped))}
+            {hits.limited && ' ' + tr('· 达到检索上限，请缩小范围')}
           </p>
           <div className="doclist">
             {hits.items.map((r, i) => (

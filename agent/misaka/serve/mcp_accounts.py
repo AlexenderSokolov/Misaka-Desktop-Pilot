@@ -62,6 +62,52 @@ def connected(app, wid, grant):
     return bool(_ref(_slot(app, wid, grant)))
 
 
+def save_generic(app, wid, grant, record):
+    """Store a non-OAuth MCP credential in the same protected local vault."""
+
+    save(app, wid, grant, record)
+
+
+def generic_token(app, wid, grant, server_url):
+    """Read a generic MCP token without refreshing or replaying a tool call."""
+
+    _permitted(wid)
+    slot = _slot(app, wid, grant)
+    ref = _ref(slot)
+    if not ref:
+        raise HTTPException(409, "请重新连接此 MCP 服务。")
+    try:
+        state = json.loads(system_vault.reveal(slot, ref))
+    except (system_vault.StoreUnavailable, ValueError):
+        raise HTTPException(409, "系统凭据存储不可用，请重新连接。") from None
+    if state.get("serverUrl") != server_url:
+        raise HTTPException(409, "服务地址已变化，请重新连接。")
+    token = state.get("tokens", {}).get("access_token")
+    if not isinstance(token, str) or not token:
+        raise HTTPException(409, "请重新连接此 MCP 服务。")
+    return token
+
+
+def revoke(app, wid, grant):
+    """Forget one connection credential. Active calls still reconcile remotely."""
+
+    save(app, wid, grant, None)
+
+
+def copy(app, wid, old_grant, new_grant):
+    """Copy a protected connection record to a reconnected grant slot."""
+
+    slot = _slot(app, wid, old_grant)
+    ref = _ref(slot)
+    if not ref:
+        raise HTTPException(409, "原连接凭据不可用，请重新授权。")
+    try:
+        state = json.loads(system_vault.reveal(slot, ref))
+    except (system_vault.StoreUnavailable, ValueError):
+        raise HTTPException(409, "系统凭据存储不可用，请重新授权。") from None
+    save(app, wid, new_grant, state)
+
+
 def save(app, wid, grant, record):
     slot = _slot(app, wid, grant)
     old = _ref(slot)
@@ -95,7 +141,7 @@ def _permitted(wid):
     from .desk_bindings import offline
 
     if offline() or preferences.no_external(wid):
-        raise HTTPException(403, "离线或仅本机模式不能连接 Notion。")
+        raise HTTPException(403, "离线或仅本机模式不能连接外部 MCP 服务。")
 
 
 def _provider(store, redirect, emit):

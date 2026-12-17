@@ -2,21 +2,21 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Network, BookOpen } from 'lucide-react'
 import { api, cache, err, id, url, useGet, type Material } from '../api'
-import { useLocale } from '../locale'
+import { tr, useLocale } from '../locale'
 import { pageList, type Grant } from './service'
 import { acceptable, size } from './Materials'
 import { useCopy } from './Copies'
 import './native-reading.css'
 
 const methods = {
-  overview: ['快速了解', 'Overview', '概観'],
-  reconstruct: ['梳理论证', 'Reconstruct the argument', '論証をたどる'],
-  presuppose: ['追问前提', 'Examine assumptions', '前提を問う'],
-  transform: ['换角度', 'Change perspective', '視点を変える'],
-  compare: ['对照', 'Compare', '比較'],
-  translate: ['理论转译', 'Translate between theories', '理論間の翻訳'],
-  reread: ['重读', 'Reread', '再読'],
-  generate: ['继续提问', 'Develop questions', '問いを広げる'],
+  overview: '快速了解',
+  reconstruct: '梳理论证',
+  presuppose: '追问前提',
+  transform: '换角度',
+  compare: '对照',
+  translate: '理论转译',
+  reread: '重读',
+  generate: '继续提问',
 } as const
 type Method = keyof typeof methods
 type Point = {
@@ -70,6 +70,12 @@ export type ReadingOptions = {
   question?: string
   sourceIds?: string[]
   model: string
+  limit?: number
+  readingId?: string
+  nodeId?: string
+  focus?: string
+  lenses?: string[]
+  using?: string[]
   plan: (q: string, materials: Grant[]) => void
 }
 type Props = {
@@ -81,27 +87,28 @@ type Props = {
   read: (sid: string, n: number) => void
   options: ReadingOptions
 }
-const readingStatus: Record<string, string[]> = {
-  running: ['研读中', 'Reading', '精読中'],
-  completed: ['完成', 'Completed', '完了'],
-  interrupted: ['已中断', 'Interrupted', '中断'],
-  partial: ['部分完成', 'Partial', '一部完了'],
-  stopped: ['已停止', 'Stopped', '停止済み'],
-  unknown: ['用量未知', 'Unknown usage', '使用量不明'],
-  confirmed: ['已回执', 'Confirmed', '確認済み'],
-  unsent: ['未发出', 'Not sent', '未送信'],
-  incomplete: ['回复不完整', 'Incomplete', '返信未完了'],
-  reserved: ['已预留', 'Reserved', '予約済み'],
+const readingStatus: Record<string, string> = {
+  running: '研读中',
+  completed: '完成',
+  interrupted: '已中断',
+  partial: '部分完成',
+  stopped: '已停止',
+  unknown: '用量未知',
+  confirmed: '已回执',
+  unsent: '未发出',
+  incomplete: '回复不完整',
+  reserved: '已预留',
 }
 function useWords() {
   const lang = useLocale()
-  const at = lang === 'en' ? 1 : lang === 'ja' ? 2 : 0
   return {
-    t: (cn: string, en: string, ja: string) => [cn, en, ja][at],
-    status: (s: string) => readingStatus[s]?.[at] ?? s,
+    status: (s: string) => (readingStatus[s] ? tr(readingStatus[s]) : s),
     date: (iso: string) => new Date(iso).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' }),
-    label: (m: Method) => methods[m]?.[at] ?? m,
+    label: (m: Method) => tr(methods[m] ?? m),
   }
+}
+function methodKeys() {
+  return Object.keys(methods) as Method[]
 }
 
 function MapView({
@@ -113,7 +120,7 @@ function MapView({
   current: Point
   choose: (node: string) => void
 }) {
-  const { t, label, status, date } = useWords()
+  const { label, status, date } = useWords()
   const [map, show] = useState(true)
   const columns: number[] = []
   const cells = new Map<string, { col: number; row: number }>()
@@ -127,10 +134,10 @@ function MapView({
     <>
       <div className="desk-line">
         <button className="text-btn" aria-pressed={map} onClick={() => show(true)}>
-          {t('阅读图', 'Reading map', '読書マップ')}
+          {tr('阅读图')}
         </button>
         <button className="text-btn" aria-pressed={!map} onClick={() => show(false)}>
-          {t('历史', 'Timeline', '履歴')}
+          {tr('历史')}
         </button>
       </div>
       <div className="reading-map">
@@ -177,7 +184,7 @@ function MapView({
                     {node.lens ||
                       (node.sections.length
                         ? label(node.sections.at(-1)!.action)
-                        : t('起点', 'Question', '出発点'))}
+                        : tr('起点'))}
                   </b>
                   <span>{node.summary || node.question}</span>
                 </button>
@@ -210,12 +217,12 @@ function MapView({
 
 export function NativeReading(props: Props) {
   const { w, doc, options } = props
-  const { t } = useWords()
+  useLocale()
   const [expanded, toggle] = useState(!!options.action)
   const path = '/workspaces/' + url(w) + '/reading-graph'
   const list = path + '?sourceId=' + url(doc.id)
   const choices = useGet<{ readings: { id: string; question: string; revision: number }[] }>(list, expanded)
-  const [rid, select] = useState('')
+  const [rid, select] = useState(options.readingId ?? '')
   const item = path + '?readingId=' + url(rid)
   const [waiting, wait] = useState(false)
   const [error, fail] = useState('')
@@ -246,21 +253,21 @@ export function NativeReading(props: Props) {
   return (
     <details className="native-reading" open={expanded} onToggle={(e) => toggle(e.currentTarget.open)}>
       <summary>
-        <Network size={15} /> {t('领读与分支', 'Guided reading and branches', '精読と分岐')}
+        <Network size={15} /> {tr('领读与分支')}
       </summary>
       {expanded && (
         <>
           <div className="desk-line">
             <select
               disabled={waiting}
-              aria-label={t('领读记录', 'Reading history', '精読履歴')}
+              aria-label={tr('领读记录')}
               value={rid}
               onChange={(e) => {
                 select(e.target.value)
                 fail('')
               }}
             >
-              <option value="">{t('新建领读', 'New reading', '新しく読む')}</option>
+              <option value="">{tr('新建领读')}</option>
               {choices.data?.readings.map((g) => (
                 <option value={g.id} key={g.id}>
                   {g.question.slice(0, 70)} · {g.id.slice(0, 6)}
@@ -269,7 +276,7 @@ export function NativeReading(props: Props) {
             </select>
             {rid && (
               <button className="text-btn" onClick={() => void result.refetch()}>
-                {t('刷新', 'Refresh', '再読込')}
+                {tr('刷新')}
               </button>
             )}
           </div>
@@ -292,10 +299,10 @@ export function NativeReading(props: Props) {
 type Submit = { waiting: boolean; submit: (cmd: object) => Promise<void> }
 
 function NewGraph({ doc, documents, options, blocked, page, waiting, submit }: Props & Submit) {
-  const { t } = useWords()
+  useLocale()
   const [draft, edit] = useCopy('reading:' + doc.id, '')
   const [seed, seeded] = useState(options.question)
-  const [limit, cap] = useState(12)
+  const [limit, cap] = useState(options.limit ?? 12)
   const [other, pick] = useState(() => (options.sourceIds ?? []).filter((s) => s !== doc.id))
   const [spans, set] = useState<Record<string, string>>({})
   const [request] = useState(id)
@@ -319,7 +326,7 @@ function NewGraph({ doc, documents, options, blocked, page, waiting, submit }: P
   return (
     <fieldset disabled={waiting}>
       <label className="desk-field">
-        {t('领读问题', 'Reading question', '精読の問い')}
+        {tr('领读问题')}
         <textarea
           maxLength={4000}
           rows={2}
@@ -335,14 +342,14 @@ function NewGraph({ doc, documents, options, blocked, page, waiting, submit }: P
           <label className="reading-scope">
             {i + 1} · {documents.find((d) => d.id === m.sourceId)?.name ?? '?'}
             <input
-              aria-label={t('领读文件页', 'Reading pages', '精読のページ') + ' ' + (i + 1)}
+              aria-label={tr('领读文件页') + ' ' + (i + 1)}
               value={spans[m.sourceId] ?? String(i === 0 ? page : 1)}
               onChange={(e) => set({ ...spans, [m.sourceId]: e.target.value })}
             />
           </label>
           {i > 0 && (
             <button className="text-btn" onClick={() => pick(other.filter((o) => o !== m.sourceId))}>
-              {t('移除', 'Remove', '外す')}
+              {tr('移除')}
             </button>
           )}
         </div>
@@ -351,10 +358,10 @@ function NewGraph({ doc, documents, options, blocked, page, waiting, submit }: P
         <select
           value=""
           disabled={materials.length >= 12}
-          aria-label={t('添加领读材料', 'Add a source', '資料を追加')}
+          aria-label={tr('添加领读材料')}
           onChange={(e) => pick([...other, e.target.value])}
         >
-          <option value="">{t('＋ 加入对照材料', '＋ Add source', '＋ 資料を追加')}</option>
+          <option value="">{tr('＋ 加入对照材料')}</option>
           {documents
             .filter((d) => d.id !== doc.id && !other.includes(d.id))
             .map((d) => (
@@ -364,7 +371,7 @@ function NewGraph({ doc, documents, options, blocked, page, waiting, submit }: P
             ))}
         </select>
         <label className="reading-scope">
-          {t('调用上限', 'Call limit', '呼び出し上限')}
+          {tr('调用上限')}
           <input
             type="number"
             min={1}
@@ -375,19 +382,11 @@ function NewGraph({ doc, documents, options, blocked, page, waiting, submit }: P
         </label>
       </div>
       <p className="desk-caption">
-        {t(
-          '文件页可填 2-4,7。仅建立本机阅读图，逐次批准后才发送。',
-          'Use pages such as 2-4,7. Creating a map stays local. Approve each reading separately.',
-          'ページは 2-4,7 のように指定できます。マップはローカルに作成し、精読のたびに送信を確認します。',
-        )}
+        {tr('文件页可填 2-4,7。仅建立本机阅读图，逐次批准后才发送。')}
       </p>
       {!valid && (
         <p role="alert">
-          {t(
-            '请核对材料权限、页码顺序和 500 页合计上限。',
-            'Check permissions, page order and the 500-page limit.',
-            '資料権限、ページ順と合計 500 ページの上限を確認してください。',
-          )}
+          {tr('请核对材料权限、页码顺序和 500 页合计上限。')}
         </p>
       )}
       <button
@@ -395,7 +394,7 @@ function NewGraph({ doc, documents, options, blocked, page, waiting, submit }: P
         disabled={!question.trim() || !valid || !Number.isInteger(limit) || limit < 1 || limit > 5000}
         onClick={() => void submit({ action: 'open', requestId: request, question, materials, limit })}
       >
-        {t('建立领读', 'Create reading', '精読を開始')}
+        {tr('建立领读')}
       </button>
     </fieldset>
   )
@@ -410,34 +409,44 @@ function Study({
   waiting,
   path,
 }: Props & Submit & { graph: Graph; path: string }) {
-  const { t, label, status, date } = useWords()
-  const [selected, pick] = useState('')
+  const { label, status, date } = useWords()
+  const [selected, pick] = useState(options.nodeId ?? '')
   const [method, change] = useState<Method>(
     options.action && Object.hasOwn(methods, options.action) ? (options.action as Method) : 'overview',
   )
-  const [using, link] = useState<string[]>([])
-  const [question, edit] = useCopy('reading-next:' + graph.id, '')
-  const [fork, split] = useState(false)
-  const [lenses, reframe] = useState('')
+  const [using, link] = useState<string[]>(options.using ?? [])
+  const [question, edit] = useCopy(
+    'reading-next:' + graph.id,
+    options.readingId ? (options.question ?? '') : '',
+  )
+  const [fork, split] = useState(!!options.lenses?.length)
+  const [lenses, reframe] = useState((options.lenses ?? []).join('\n'))
+  const [focus, setFocus] = useState(options.focus ?? '')
   const [error, fail] = useState('')
   const [preparing, prepare] = useState(false)
   const [approval, confirm] = useState<{ preview: Preview; key: string; requestId: string }>()
   const point = graph.nodes.find((n) => n.id === (selected || graph.current)) ?? graph.nodes[0]
+  const requestedNode = selected || graph.current
+  const missingNode = !!requestedNode && !graph.nodes.some((node) => node.id === requestedNode)
   const paired = method === 'reread' || method === 'compare'
   const others = graph.nodes.filter((n) => n !== point && n.sections.length)
+  const unknownUsing = using.some((id) => id === point.id || !graph.nodes.some((node) => node.id === id))
   const views = lenses
     .split(/\r?\n/)
     .map((x) => x.trim())
     .filter(Boolean)
   const calls = fork ? views.length : 1
   const invalid =
-    method === 'reread'
+    missingNode ||
+    unknownUsing ||
+    (fork && paired) ||
+    (method === 'reread'
       ? !using.length || !point.sections.length
       : method === 'compare'
         ? using.length > 0
           ? !point.sections.length
           : graph.materials.length < 2
-        : fork && (!calls || calls > 4 || new Set(views).size !== calls)
+        : fork && (!calls || calls > 4 || new Set(views).size !== calls))
   const locked = graph.blocked || graph.materials.some((m) => blocked.includes(m.sourceId)) || !options.model
   const op = {
     readingId: graph.id,
@@ -449,6 +458,7 @@ function Study({
       using: paired ? using : [],
       lenses: fork ? views : [],
       question: question.trim(),
+      ...(focus.trim() ? { focus: focus.trim() } : {}),
     },
   }
   const key = JSON.stringify(op)
@@ -476,13 +486,16 @@ function Study({
     <>
       <strong>{graph.question}</strong>
       <p className="desk-caption">
-        {t('已用', 'Used', '使用済み')} {graph.used} / {graph.limit} ·{' '}
+        {tr('领读')} {graph.id} · {tr('当前节点')} {point.id} · {tr('版本')} {graph.revision}
+      </p>
+      <p className="desk-caption">
+        {tr('已用')} {graph.used} / {graph.limit} ·{' '}
         {graph.materials.map((g, i) => i + 1 + ' ' + g.name + ' · ' + pageList(g.ranges)).join(' / ')}
       </p>
       <MapView graph={graph} current={point} choose={choose} />
       {point.parents.length > 0 && (
         <div className="desk-line">
-          {t('来源', 'From', '親ノード')}{' '}
+          {tr('来源')}{' '}
           {point.parents.map((p) => (
             <button key={p} className="text-btn" onClick={() => choose(p)}>
               {p}
@@ -506,14 +519,10 @@ function Study({
             </button>
           ))}
           <p className="desk-caption">
-            {t(
-              '只核对引文位置，推论由你判断。',
-              'Exact matches verify the words, not the interpretation.',
-              '照合は原文の位置のみです。解釈はご自身でご確認ください。',
-            )}{' '}
+            {tr('只核对引文位置，推论由你判断。')}{' '}
             {s.pending > 0 && (
               <b>
-                {t('待核', 'Pending', '要確認')} {s.pending}
+                {tr('待核')} {s.pending}
               </b>
             )}
           </p>
@@ -546,14 +555,14 @@ function Study({
             void submit({ action: 'stop', requestId: id(), readingId: graph.id, target: latest.requestId })
           }
         >
-          {t('停止本次领读', 'Stop reading', '精読を停止')}
+          {tr('停止本次领读')}
         </button>
       ) : (
         <>
           <fieldset disabled={waiting || preparing || locked}>
             <div className="desk-line">
               <select
-                aria-label={t('原生阅读动作', 'Reading method', '読書方法')}
+                aria-label={tr('原生阅读动作')}
                 value={method}
                 onChange={(e) => {
                   change(e.target.value as Method)
@@ -562,7 +571,7 @@ function Study({
                   confirm(undefined)
                 }}
               >
-                {(Object.keys(methods) as Method[]).map((m) => (
+                {methodKeys().map((m) => (
                   <option key={m} value={m}>
                     {label(m)}
                   </option>
@@ -571,17 +580,13 @@ function Study({
               {!paired && (
                 <label>
                   <input type="checkbox" checked={fork} onChange={(e) => split(e.target.checked)} />{' '}
-                  {t('独立分支', 'Independent branches', '独立した分岐')}
+                  {tr('独立分支')}
                 </label>
               )}
             </div>
             {fork && (
               <label className="desk-field">
-                {t(
-                  '每行一个视角，最多 4 个。各分支互不可见。',
-                  'One lens per line, up to 4. Branches do not see each other.',
-                  '1行に1視点、最大4件。各分岐は互いに独立しています。',
-                )}
+                {tr('每行一个视角，最多 4 个。各分支互不可见。')}
                 <textarea rows={2} value={lenses} onChange={(e) => reframe(e.target.value)} />
               </label>
             )}
@@ -589,16 +594,8 @@ function Study({
               <div>
                 <p>
                   {method === 'reread'
-                    ? t(
-                        '选中旧节点，再勾选带回的新理解。',
-                        'Select an earlier node, then the later readings to bring back.',
-                        '元のノードを選び、新しい解釈にチェックしてください。',
-                      )
-                    : t(
-                        '勾选要比较的分支，或直接对照两份材料。',
-                        'Select other branches or compare multiple sources.',
-                        '比較する分岐を選ぶか複数の資料を比較します。',
-                      )}
+                    ? tr('选中旧节点，再勾选带回的新理解。')
+                    : tr('勾选要比较的分支，或直接对照两份材料。')}
                 </p>
                 {others.map((n) => (
                   <label key={n.id} className="reading-choice">
@@ -615,7 +612,7 @@ function Study({
               </div>
             )}
             <label className="desk-field">
-              {t('本次追问或重读重点', 'Follow-up or focus', '追加の問い・再読の焦点')}
+              {tr('本次追问或重读重点')}
               <textarea
                 rows={2}
                 maxLength={4000}
@@ -624,26 +621,38 @@ function Study({
                 onChange={(e) => edit(e.target.value)}
               />
             </label>
+            <label className="desk-field">
+              {tr('研读焦点')}
+              <textarea
+                rows={2}
+                maxLength={4000}
+                value={focus}
+                placeholder={tr('限定本次研读要核对的节点内容')}
+                onChange={(e) => setFocus(e.target.value)}
+              />
+            </label>
+            {(missingNode || unknownUsing) && (
+              <p role="alert">
+                {tr('指定节点不属于当前阅读图或已被移出，请重新选择。')}
+              </p>
+            )}
+            {fork && paired && (
+              <p role="alert">
+                {tr('独立视角不能与对照或重读同时使用。')}
+              </p>
+            )}
             {calls > graph.limit - graph.used && (
               <p role="alert">
-                {t(
-                  '剩余次数不足，请减少分支或新建领读。',
-                  'Insufficient calls. Reduce branches or start a new reading.',
-                  '残り回数が不足しています。分岐を減らすか新しく開始してください。',
-                )}
+                {tr('剩余次数不足，请减少分支或新建领读。')}
               </p>
             )}
             {preview && approval ? (
               <div className="reading-confirm">
                 <p>
-                  {preview.model} · {preview.config.endpoint} · {preview.calls} {t('次调用', 'calls', '回')}
+                  {preview.model} · {preview.config.endpoint} · {preview.calls} {tr('次调用')}
                 </p>
                 <p>
-                  {t(
-                    '只发送上述授权页、问题、读法和指定的节点记录，不含私注。',
-                    'Only the approved pages, question, method and listed notes will be sent. Private annotations stay local.',
-                    '指定ページ、問い、読書方法、選択した記録のみ送信します。個人メモは含みません。',
-                  )}{' '}
+                  {tr('只发送上述授权页、问题、读法和指定的节点记录，不含私注。')}{' '}
                   {preview.prior.join(' / ')}
                 </p>
                 <button
@@ -660,10 +669,10 @@ function Study({
                     })
                   }}
                 >
-                  {t('批准本次领读', 'Approve reading', '今回の精読を承認')}
+                  {tr('批准本次领读')}
                 </button>
                 <button className="text-btn" onClick={() => confirm(undefined)}>
-                  {t('取消', 'Cancel', 'キャンセル')}
+                  {tr('取消')}
                 </button>
               </div>
             ) : (
@@ -672,23 +681,19 @@ function Study({
                 disabled={!!invalid || calls > graph.limit - graph.used}
                 onClick={() => void previewStep()}
               >
-                {t('预览本次领读', 'Preview reading', '精読をプレビュー')}
+                {tr('预览本次领读')}
               </button>
             )}
             <button
               className="text-btn"
               onClick={() => options.plan(question.trim() || point.question, graph.materials)}
             >
-              {t('带入正式研究', 'Start a research plan', '研究計画へ')}
+              {tr('带入正式研究')}
             </button>
           </fieldset>
           {locked && (
             <p>
-              {t(
-                '请检查材料权限与模型设置。',
-                'Check source permissions and model settings.',
-                '資料権限とモデル設定を確認してください。',
-              )}
+              {tr('请检查材料权限与模型设置。')}
             </p>
           )}
           {error && <p role="alert">{error}</p>}

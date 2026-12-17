@@ -5,7 +5,8 @@ import type { TextAnchor } from '../api'
 import {
   grants,
   includesPage,
-  pageList,
+  issueDecisions,
+  pendingIssueDecision,
   relations,
   type Check,
   type DeskRun,
@@ -24,7 +25,7 @@ export function anchorOf(source: Evidence): TextAnchor | undefined {
 
 function paragraphLabel(edition: Edition, id?: string) {
   const index = edition.paragraphs?.findIndex((p) => p.id === id) ?? -1
-  return index >= 0 ? '第 ' + (index + 1) + ' 段' : ''
+  return index >= 0 ? tr('第 {index} 段').replace('{index}', String(index + 1)) : ''
 }
 
 export function EvidenceList({
@@ -46,24 +47,33 @@ export function EvidenceList({
         <h3>{tr('本轮依据')}</h3>
         {paragraphs.length > 0 && (
           <select aria-label={tr('按段落查依据')} value={filter} onChange={(e) => setFilter(e.target.value)}>
-            <option value="">全部段落 · {sources.length} 条依据</option>
+            <option value="">
+              {tr('全部段落 · {count} 条依据').replace('{count}', String(sources.length))}
+            </option>
             {paragraphs.map((p, i) => (
               <option key={p.id} value={p.id}>
-                第 {i + 1} 段{p.pending?.length ? ' · 待核' : ''}　{p.text.slice(0, 28)}
+                {tr(p.pending?.length ? '第 {index} 段 · 待核' : '第 {index} 段').replace(
+                  '{index}',
+                  String(i + 1),
+                )}
+                　{p.text.slice(0, 28)}
               </option>
             ))}
           </select>
         )}
       </div>
-      <p className="desk-caption">页码指向原文。请核对上下文、同页反例和适用范围。</p>
+      <p className="desk-caption">{tr('页码指向原文。请核对上下文、同页反例和适用范围。')}</p>
       {!!edition.links?.length && (
         <details>
-          <summary>共读线索在稿件中的位置</summary>
+          <summary>{tr('共读线索在稿件中的位置')}</summary>
           {edition.links.map((link, i) => (
             <div key={i} className="desk-line desk-record-pages">
               <span>
-                第 {link.page} 页 · 私注第 {link.noteVersion} 版 ·{' '}
-                {link.part === 'question' ? '问题' : '批注'}
+                {tr('第 {page} 页 · 私注第 {version} 版')
+                  .replace('{page}', String(link.page))
+                  .replace('{version}', String(link.noteVersion))}
+                {' · '}
+                {link.part === 'question' ? tr('问题') : tr('批注')}
               </span>
               {link.paragraphIds.length ? (
                 link.paragraphIds.map((id) => (
@@ -98,7 +108,8 @@ export function EvidenceList({
           <article className="desk-source-row" key={i}>
             <div className="desk-line">
               <button className="text-btn" onClick={() => read(s.page, anchor, s.sourceId)}>
-                <BookOpen />第 {s.page} 页 · {s.label}
+                <BookOpen />
+                {tr('第 {page} 页 · {label}').replace('{page}', String(s.page)).replace('{label}', s.label)}
               </button>
               <div className="desk-line">
                 {!!paragraph && (
@@ -106,7 +117,7 @@ export function EvidenceList({
                     {paragraph}
                   </button>
                 )}
-                {s.relation && <b data-relation={s.relation}>{relations[s.relation]}</b>}
+                {s.relation && <b data-relation={s.relation}>{tr(relations[s.relation])}</b>}
               </div>
             </div>
             <p className="desk-quote">
@@ -121,21 +132,34 @@ export function EvidenceList({
               )}
             </p>
             {s.reason && <p>{s.reason}</p>}
-            <small title={'来源版 ' + s.version + (s.layer ? ' · 文字层 ' + s.layer : '')}>
+            <small
+              title={
+                tr('来源版 {version}').replace('{version}', s.version) +
+                (s.layer ? ' · ' + tr('文字层 {layer}').replace('{layer}', s.layer) : '')
+              }
+            >
               {s.verified === true
-                ? (s.checkedBy ?? '') + '已核对'
+                ? (s.checkedBy ?? '') + tr('已核对')
                 : s.verified === false
-                  ? '仍需核对'
-                  : '待作者判断'}{' '}
-              · {anchor ? '第 ' + (anchor.start + 1) + '–' + anchor.end + ' 字' : '页级定位'}
-              {s.printedPage ? ' · 印刷页码 ' + s.printedPage : ''} · 来源版 {s.version.slice(0, 8)}
-              {s.layer ? ' · 文字层 ' + s.layer.slice(0, 8) : ''}
+                  ? tr('仍需核对')
+                  : tr('待作者判断')}{' '}
+              ·{' '}
+              {anchor
+                ? tr('第 {start}–{end} 字')
+                    .replace('{start}', String(anchor.start + 1))
+                    .replace('{end}', String(anchor.end))
+                : tr('页级定位')}
+              {s.printedPage ? ' ' + tr('· 印刷页码 {page}').replace('{page}', s.printedPage) : ''}{' '}
+              {tr('· 来源版 {version}').replace('{version}', s.version.slice(0, 8))}
+              {s.layer ? ' ' + tr('· 文字层 {layer}').replace('{layer}', s.layer.slice(0, 8)) : ''}
             </small>
           </article>
         )
       })}
       {!visible.length && (
-        <p className="desk-caption">{filter ? '这段正文暂无可定位的来源。' : '本稿暂无可定位的来源。'}</p>
+        <p className="desk-caption">
+          {filter ? tr('这段正文暂无可定位的来源。') : tr('本稿暂无可定位的来源。')}
+        </p>
       )}
     </section>
   )
@@ -172,6 +196,13 @@ export function CheckForm({
   const validStart = !offset || (Number.isInteger(+offset) && +offset > 0)
   const ready = validPage && validStart && quote.trim() && quote.length <= 8000 && reason.trim()
   const references = sources.filter((s) => s.paragraphId === id)
+  const allowedPages = ranges
+    .map(({ first, last }) =>
+      first === last
+        ? tr('第 {page} 页').replace('{page}', String(first))
+        : tr('第 {first}–{last} 页').replace('{first}', String(first)).replace('{last}', String(last)),
+    )
+    .join('、')
   function useSource(s: Evidence) {
     selectSource(s.sourceId ?? run.sourceId)
     setPage(String(s.page))
@@ -185,23 +216,28 @@ export function CheckForm({
         <select aria-label={tr('底稿段落')} value={id} onChange={(e) => choose(e.target.value)}>
           {paragraphs.map((p, i) => (
             <option value={p.id} key={p.id}>
-              第 {i + 1} 段 · {p.text.slice(0, 42)}
+              {tr('第 {index} 段').replace('{index}', String(i + 1))} · {p.text.slice(0, 42)}
             </option>
           ))}
         </select>
       </label>
       <p className="desk-quote">{paragraphs.find((p) => p.id === id)?.text}</p>
       <p className="desk-caption">
-        按底稿段落核对。新增段落请先存为新版。原句相同但位置不同，可填写首字序号。
+        {tr('按底稿段落核对。新增段落请先存为新版。原句相同但位置不同，可填写首字序号。')}
       </p>
       {!!references.length && (
         <div className="desk-record-pages">
           {references.map((s, i) => (
             <button key={i} className="text-btn" onClick={() => useSource(s)}>
               {run.materials?.length && run.materials.length > 1
-                ? '材料 ' + (run.materials.findIndex((g) => g.sourceId === s.sourceId) + 1) + ' · '
+                ? tr('材料 {number}').replace(
+                    '{number}',
+                    String(run.materials.findIndex((g) => g.sourceId === s.sourceId) + 1),
+                  ) + ' · '
                 : ''}
-              填入第 {s.page} 页引文{references.length > 1 ? ' ' + (i + 1) : ''}
+              {tr('填入第 {page} 页引文{index}')
+                .replace('{page}', String(s.page))
+                .replace('{index}', references.length > 1 ? ' ' + (i + 1) : '')}
             </button>
           ))}
         </div>
@@ -250,11 +286,13 @@ export function CheckForm({
         </label>
         {validPage && (
           <button className="text-btn" onClick={() => read(+page, undefined, sid)}>
-            查原文
+            {tr('查原文')}
           </button>
         )}
       </div>
-      {page && !validPage && <p className="desk-caution">请选择{pageList(ranges)}。</p>}
+      {page && !validPage && (
+        <p className="desk-caution">{tr('请选择 {pages}。').replace('{pages}', allowedPages)}</p>
+      )}
       <label className="desk-field">
         {tr('核对原句')}
         <textarea
@@ -265,7 +303,7 @@ export function CheckForm({
             setQuote(e.target.value)
             startAt('')
           }}
-          placeholder="粘贴本页连续原文。正文中需标明对应页码，如 [1:3]。"
+          placeholder={tr('粘贴本页连续原文。正文中需标明对应页码，如 [1:3]。')}
         />
       </label>
       <label className="desk-field">
@@ -289,7 +327,7 @@ export function CheckForm({
           value={reason}
           maxLength={4000}
           onChange={(e) => explain(e.target.value)}
-          placeholder="这句话能说明什么？还缺哪些依据？"
+          placeholder={tr('这句话能说明什么？还缺哪些依据？')}
         />
       </label>
       <div className="desk-line">
@@ -333,7 +371,7 @@ export function IssueList({
   const [filter, setFilter] = useState('')
   const [gaps, setGaps] = useState(false)
   if (!items.length) return null
-  const pending = items.filter((item) => item.decision === '待核').length
+  const pending = items.filter((item) => item.decision === pendingIssueDecision).length
   const canFilter = pending > 0 && pending < items.length
   const grouped = new Map<string, number[]>()
   const topic = (item: Issue) =>
@@ -356,7 +394,7 @@ export function IssueList({
               setFilter('')
             }}
           />
-          {tr('只看待核的')} {pending} 项
+          {tr('只看待核的')} {tr('{count} 项').replace('{count}', String(pending))}
         </label>
       )}
       {groups.length > 0 && (
@@ -369,19 +407,19 @@ export function IssueList({
               setGaps(false)
             }}
           >
-            <option value="">
-              {tr('全部')} {items.length} 条原始意见
-            </option>
+            <option value="">{tr('全部 {count} 条原始意见').replace('{count}', String(items.length))}</option>
             {groups.map(([key, rows]) => (
               <option key={key} value={key}>
-                {items[rows[0]].impact ?? items[rows[0]].question} · {rows.length} 条
+                {tr('{text} · {count} 条')
+                  .replace('{text}', items[rows[0]].impact ?? items[rows[0]].question)
+                  .replace('{count}', String(rows.length))}
               </option>
             ))}
           </select>
         </label>
       )}
       {items.map((item, i) => {
-        if (canFilter && gaps && item.decision !== '待核') return null
+        if (canFilter && gaps && item.decision !== pendingIssueDecision) return null
         if (filter && groups.some(([k]) => k === filter) && filter !== topic(item)) return null
         const index = i + 1
         const check = checks?.find((c) => c.index === index)
@@ -393,13 +431,13 @@ export function IssueList({
           <div className="desk-issue" key={i}>
             {item.by && item.page && (
               <button className="text-btn" onClick={() => read(item.page!, undefined, item.sourceId)}>
-                {item.by} · 第 {item.page} {tr('页')}
+                {tr('{by} · 第 {page} 页').replace('{by}', item.by).replace('{page}', String(item.page))}
               </button>
             )}
             <p>
               <b>
                 {item.checkedBy && item.checkedBy + ' · '}
-                {item.decision}
+                {tr(item.decision)}
               </b>
               　{item.question}
             </p>
@@ -422,31 +460,37 @@ export function IssueList({
                     checked={!!check}
                     disabled={!check && (checks?.length ?? 0) >= 100}
                     onChange={(e) =>
-                      update(e.target.checked ? { index, decision: '待核', reason: '' } : undefined)
+                      update(
+                        e.target.checked ? { index, decision: pendingIssueDecision, reason: '' } : undefined,
+                      )
                     }
                   />
-                  {item.decision === '待核' ? '记录第 ' + index + ' 项的处理' : '重新判断第 ' + index + ' 项'}
+                  {item.decision === pendingIssueDecision
+                    ? tr('记录第 {index} 项的处理').replace('{index}', String(index))
+                    : tr('重新判断第 {index} 项').replace('{index}', String(index))}
                 </label>
                 {check && (
                   <>
                     <select
-                      aria-label={'第 ' + index + ' 项处理决定'}
+                      aria-label={tr('第 {index} 项处理决定').replace('{index}', String(index))}
                       value={check.decision}
                       onChange={(e) =>
                         update({ ...check, decision: e.target.value as IssueCheck['decision'] })
                       }
                     >
-                      {['待核', '修订', '保留', '暂不采纳'].map((decision) => (
-                        <option key={decision}>{decision}</option>
+                      {issueDecisions.map((decision) => (
+                        <option key={decision} value={decision}>
+                          {tr(decision)}
+                        </option>
                       ))}
                     </select>
                     <textarea
-                      aria-label={'第 ' + index + ' 项理由'}
+                      aria-label={tr('第 {index} 项理由').replace('{index}', String(index))}
                       maxLength={4000}
                       rows={2}
                       value={check.reason}
                       onChange={(e) => update({ ...check, reason: e.target.value })}
-                      placeholder="说明改动、驳回理由或还缺的依据，引用可写作 [1:5]"
+                      placeholder={tr('说明改动、驳回理由或还缺的依据，引用可写作 [1:5]')}
                     />
                   </>
                 )}

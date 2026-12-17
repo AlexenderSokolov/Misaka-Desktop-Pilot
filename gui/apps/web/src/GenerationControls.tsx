@@ -1,4 +1,4 @@
-import { tr, locale } from './locale'
+import { tr } from './locale'
 import { useState } from 'react'
 import { api, err, type Setup, type Generation, type ModelCapability, type ContextUsage } from './api'
 import { Dialog } from './Panels'
@@ -6,7 +6,7 @@ import './generation.css'
 
 const names: Record<string, string> = {
   auto: '自动',
-  off: '关闭',
+  off: '推理关闭',
   minimal: '最小',
   low: '低',
   medium: '中',
@@ -14,30 +14,23 @@ const names: Record<string, string> = {
   xhigh: '极高',
   max: '最高',
 }
+const reasoningText = (level?: string) => tr(names[level || 'auto'] || '自动')
 export function profileText(config: Generation) {
-  return (
-    '窗口 ' +
-    (config.contextWindow?.toLocaleString() ?? '自动') +
-    ' · 输出 ' +
-    (config.maxOutput?.toLocaleString() ?? '自动') +
-    ' · 推理 ' +
-    names[config.reasoning || 'auto']
-  )
+  return tr('窗口 {window} · 输出 {output} · 推理 {reasoning}')
+    .replace('{window}', config.contextWindow?.toLocaleString() ?? tr('自动'))
+    .replace('{output}', config.maxOutput?.toLocaleString() ?? tr('自动'))
+    .replace('{reasoning}', reasoningText(config.reasoning))
 }
 
 export function generationIssue(caps: ModelCapability | undefined, config: Generation) {
-  if (!caps) return '未取得模型能力，请刷新设置。'
+  if (!caps) return tr('未取得模型能力，请刷新设置。')
   if (caps.supportsMaxOutputTokens === false && config.maxOutput != null)
-    return locale() === 'ja'
-      ? 'このプランでは出力上限を指定できません。'
-      : locale() === 'en'
-        ? 'This plan does not accept a strict output limit.'
-        : '该订阅不支持严格输出上限，请先清空原值。'
+    return tr('该订阅不支持严格输出上限，请先清空原值。')
   if (config.reasoning && config.reasoning !== 'auto' && !caps.levels.includes(config.reasoning))
-    return '该模型不支持已选的推理强度，请重新选择。'
+    return tr('该模型不支持已选的推理强度，请重新选择。')
   const window = config.contextWindow ?? caps.contextWindow
   if (window > caps.contextWindow || window < 1024 || !Number.isInteger(window))
-    return '请在 1,024 和模型声明的上限之间选择窗口。'
+    return tr('请在 1,024 和模型声明的上限之间选择窗口。')
   if (
     config.maxOutput != null &&
     (!Number.isInteger(config.maxOutput) ||
@@ -45,7 +38,7 @@ export function generationIssue(caps: ModelCapability | undefined, config: Gener
       config.maxOutput > caps.maxOutput ||
       config.maxOutput >= window)
   )
-    return '最大输出应低于窗口并符合模型上限。'
+    return tr('最大输出应低于窗口并符合模型上限。')
   return ''
 }
 
@@ -60,13 +53,7 @@ type Props = {
 export function GenerationFields({ caps, inherited, value = {}, onChange, label = '' }: Props) {
   const spec = { ...inherited, ...value }
   const reserveOnly = caps?.supportsMaxOutputTokens === false
-  const outputLabel = reserveOnly
-    ? locale() === 'ja'
-      ? '出力の予約'
-      : locale() === 'en'
-        ? 'Output reserve'
-        : '输出预留'
-    : tr('最大输出')
+  const outputLabel = reserveOnly ? tr('输出预留') : tr('最大输出')
   const issue = generationIssue(caps, spec)
   return (
     <div className="model-limits">
@@ -76,8 +63,11 @@ export function GenerationFields({ caps, inherited, value = {}, onChange, label 
           <input
             type="text"
             inputMode="numeric"
-            aria-label={label + '上下文窗口'}
-            placeholder={'自动 · ' + (caps?.contextWindow.toLocaleString() ?? '未知')}
+            aria-label={label + tr('上下文窗口')}
+            placeholder={tr('自动 · {limit}').replace(
+              '{limit}',
+              caps?.contextWindow.toLocaleString() ?? tr('未知'),
+            )}
             value={spec.contextWindow ?? ''}
             onChange={(e) => {
               if (/^\d*$/.test(e.target.value))
@@ -93,7 +83,9 @@ export function GenerationFields({ caps, inherited, value = {}, onChange, label 
             aria-label={label + outputLabel}
             disabled={reserveOnly && spec.maxOutput == null}
             placeholder={
-              reserveOnly ? '自动预留' : '自动 · 上限 ' + (caps?.maxOutput.toLocaleString() ?? '未知')
+              reserveOnly
+                ? tr('自动预留')
+                : tr('自动 · 上限 {limit}').replace('{limit}', caps?.maxOutput.toLocaleString() ?? tr('未知'))
             }
             value={spec.maxOutput ?? ''}
             onChange={(e) => {
@@ -105,26 +97,26 @@ export function GenerationFields({ caps, inherited, value = {}, onChange, label 
         <label>
           {tr('推理强度')}
           <select
-            aria-label={label + '推理强度'}
+            aria-label={label + tr('推理强度')}
             value={spec.reasoning ?? 'auto'}
             onChange={(e) => onChange({ ...value, reasoning: e.target.value })}
           >
             <option value="auto">{tr('自动')}</option>
             {spec.reasoning && spec.reasoning !== 'auto' && !caps?.levels.includes(spec.reasoning) && (
               <option value={spec.reasoning} disabled>
-                {names[spec.reasoning]} · 不支持
+                {tr('{level} · 不支持').replace('{level}', reasoningText(spec.reasoning))}
               </option>
             )}
             {caps?.levels.map((level) => (
               <option key={level} value={level}>
-                {names[level]}
+                {reasoningText(level)}
               </option>
             ))}
           </select>
         </label>
       </div>
       {caps && (
-        <div className="window-presets" role="group" aria-label={label + '窗口预设'}>
+        <div className="window-presets" role="group" aria-label={label + tr('窗口预设')}>
           <button
             type="button"
             aria-pressed={spec.contextWindow == null}
@@ -149,19 +141,18 @@ export function GenerationFields({ caps, inherited, value = {}, onChange, label 
       {caps && (
         <p className="hint">
           {reserveOnly
-            ? locale() === 'ja'
-              ? '出力は予約のみです。上限は保証されません。'
-              : locale() === 'en'
-                ? 'Output space is reserved locally. No enforced output limit.'
-                : 'ChatGPT 订阅只预留上下文空间，服务端不支持强制限制输出。需清空已有上限才能发送。'
-            : tr('模型上限')}
-          　{tr('窗口')} {caps.contextWindow.toLocaleString()} · {outputLabel}{' '}
-          {caps.maxOutput.toLocaleString()}{' '}
-          token。留空自动分配。窗口含输入、工具与预留输出，实际送入可能更少。
+            ? tr('ChatGPT 订阅只预留上下文空间，服务端不支持强制限制输出。需清空已有上限才能发送。')
+            : tr('模型上限')}{' '}
+          {tr(
+            '窗口 {window} · {output} {limit} token。留空自动分配。窗口含输入、工具与预留输出，实际送入可能更少。',
+          )
+            .replace('{window}', caps.contextWindow.toLocaleString())
+            .replace('{output}', outputLabel)
+            .replace('{limit}', caps.maxOutput.toLocaleString())}
         </p>
       )}
       {caps && caps.levels.length === 1 && caps.levels[0] === 'off' && (
-        <p className="hint">该模型未声明可调推理档位。</p>
+        <p className="hint">{tr('该模型未声明可调推理档位。')}</p>
       )}
       {issue && <p role="alert">{issue}</p>}
       {Object.keys(value).length > 0 && (
@@ -170,6 +161,52 @@ export function GenerationFields({ caps, inherited, value = {}, onChange, label 
         </button>
       )}
     </div>
+  )
+}
+
+export function GenerationDialog({
+  setup,
+  value,
+  onChange,
+  close,
+}: {
+  setup: Setup
+  value: Generation
+  onChange: (v: Generation) => void
+  close: () => void
+}) {
+  const [draft, edit] = useState(value)
+  const caps = setup.modelCapabilities?.[setup.provider + '/' + setup.model]
+  const base = setup.preferences?.generationSettings
+  if (!caps)
+    return (
+      <Dialog title={tr('本次模型参数')} close={close}>
+        <p role="alert">{tr('未取得模型能力，请刷新设置。')}</p>
+      </Dialog>
+    )
+  return (
+    <Dialog title={tr('本次模型参数')} close={close}>
+      <p>
+        {setup.model} · {caps.endpoint}
+      </p>
+      <p className="hint">{tr('只用于这次对话发送及其后续请求，下一次输入恢复默认。')}</p>
+      <GenerationFields caps={caps} value={draft} inherited={base} onChange={edit} />
+      <div className="foot">
+        <button className="secondary" onClick={close}>
+          {tr('取消')}
+        </button>
+        <button
+          className="primary"
+          disabled={!!generationIssue(caps, { ...base, ...draft })}
+          onClick={() => {
+            onChange(draft)
+            close()
+          }}
+        >
+          {tr('用于本次')}
+        </button>
+      </div>
+    </Dialog>
   )
 }
 
@@ -183,46 +220,17 @@ export function QuickControls({
   onChange: (v: Generation) => void
 }) {
   const [shown, show] = useState(false)
-  const [draft, edit] = useState<Generation>({})
   const caps = setup.modelCapabilities?.[setup.provider + '/' + setup.model]
   const base = setup.preferences?.generationSettings
   if (!caps) return null
   return (
     <>
-      <button
-        type="button"
-        title={profileText({ ...base, ...value })}
-        onClick={() => {
-          edit(value)
-          show(true)
-        }}
-      >
+      <button type="button" title={profileText({ ...base, ...value })} onClick={() => show(true)}>
         {tr('本次参数')}
-        {Object.keys(value).length > 0 ? ' · 已调整' : ''}
+        {Object.keys(value).length > 0 ? ' ' + tr('· 已调整') : ''}
       </button>
       {shown && (
-        <Dialog title={tr('本次模型参数')} close={() => show(false)}>
-          <p>
-            {setup.model} · {caps.endpoint}
-          </p>
-          <p className="hint">只用于这次对话发送及其后续请求，下一次输入恢复默认。</p>
-          <GenerationFields caps={caps} value={draft} inherited={base} onChange={edit} />
-          <div className="foot">
-            <button className="secondary" onClick={() => show(false)}>
-              {tr('取消')}
-            </button>
-            <button
-              className="primary"
-              disabled={!!generationIssue(caps, { ...base, ...draft })}
-              onClick={() => {
-                onChange(draft)
-                show(false)
-              }}
-            >
-              {tr('用于本次')}
-            </button>
-          </div>
-        </Dialog>
+        <GenerationDialog setup={setup} value={value} onChange={onChange} close={() => show(false)} />
       )}
     </>
   )
@@ -232,11 +240,13 @@ export function UsageLine({ value: r }: { value: ContextUsage }) {
   return (
     <details className="model-usage">
       <summary>
-        {r.purpose === 'summary' ? '摘要 · ' : ''}
+        {r.purpose === 'summary' ? tr('摘要 ·') + ' ' : ''}
         {r.model ? r.model + ' · ' : ''}
-        {tr('窗口')} {r.contextWindow?.toLocaleString() ?? '未知'} · 估算输入{' '}
-        {r.estimatedInput?.toLocaleString() ?? '未知'} ·{' '}
-        {r.wireOutput == null ? tr('输出预留') : tr('最大输出')} {r.maxOutput ?? '未知'}
+        {tr('窗口 {window} · 估算输入 {input} · {output} {limit}')
+          .replace('{window}', r.contextWindow?.toLocaleString() ?? tr('未知'))
+          .replace('{input}', r.estimatedInput?.toLocaleString() ?? tr('未知'))
+          .replace('{output}', r.wireOutput == null ? tr('输出预留') : tr('最大输出'))
+          .replace('{limit}', String(r.maxOutput ?? tr('未知')))}
       </summary>
       <p>
         {r.methods?.map((m) => (
@@ -247,17 +257,26 @@ export function UsageLine({ value: r }: { value: ContextUsage }) {
         ))}
         {r.breakdown && (
           <>
-            估算构成　系统 {r.breakdown.system} · 工具 {r.breakdown.tools} · 前文 {r.breakdown.history} ·
-            本轮消息 {r.breakdown.latest} token
+            {tr('估算构成 系统 {system} · 工具 {tools} · 前文 {history} · 本轮消息 {latest} token')
+              .replace('{system}', String(r.breakdown.system))
+              .replace('{tools}', String(r.breakdown.tools))
+              .replace('{history}', String(r.breakdown.history))
+              .replace('{latest}', String(r.breakdown.latest))}
             <br />
           </>
         )}
-        {tr('所选推理')} {names[r.requested] ?? '自动'} · 适配器 {names[r.reasoning] ?? '自动'} · 请求字段{' '}
-        {r.wireReasoning ?? '未明确'} · 请求输出上限 {r.wireOutput ?? '未报告'}
+        {tr('所选推理 {requested} · 适配器 {reasoning} · 请求字段 {field} · 请求输出上限 {output}')
+          .replace('{requested}', reasoningText(r.requested))
+          .replace('{reasoning}', reasoningText(r.reasoning))
+          .replace('{field}', r.wireReasoning ?? tr('未明确'))
+          .replace('{output}', r.wireOutput == null ? tr('未报告') : String(r.wireOutput))}
       </p>
       <p>
-        服务方回执　输入 {r.reportedInput ?? '未知'} · 缓存读取 {r.reportedCacheRead ?? '未知'} · 输出{' '}
-        {r.reportedOutput ?? '未知'}（其中推理 {r.reportedReasoning ?? '未知'}）
+        {tr('服务方回执 输入 {input} · 缓存读取 {cache} · 输出 {output}（其中推理 {reasoning}）')
+          .replace('{input}', r.reportedInput == null ? tr('未知') : String(r.reportedInput))
+          .replace('{cache}', r.reportedCacheRead == null ? tr('未知') : String(r.reportedCacheRead))
+          .replace('{output}', r.reportedOutput == null ? tr('未知') : String(r.reportedOutput))
+          .replace('{reasoning}', r.reportedReasoning == null ? tr('未知') : String(r.reportedReasoning))}
       </p>
     </details>
   )
@@ -286,7 +305,8 @@ export function CompatibleService({
   const local = /^http[s]?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/i.test(form.baseUrl)
   async function change(provider?: string) {
     if (busy) return
-    if (provider && !window.confirm('从可选服务中移除这项配置？依赖它的项目与计划需要重新选择模型。')) return
+    if (provider && !window.confirm(tr('从可选服务中移除这项配置？依赖它的项目与计划需要重新选择模型。')))
+      return
     wait(true)
     try {
       const result = await api.post<{ provider?: string }>(
@@ -295,7 +315,7 @@ export function CompatibleService({
       )
       await reload()
       if (result.provider) select(result.provider)
-      show(provider ? '已移除配置。' : '已添加配置。请核对接收地址，在模型与服务中验证后保存。')
+      show(provider ? tr('已移除配置。') : tr('已添加配置。请核对接收地址，在模型与服务中验证后保存。'))
     } catch (e) {
       show(err(e))
     } finally {
@@ -304,9 +324,9 @@ export function CompatibleService({
   }
   return (
     <details className="model-limits">
-      <summary>添加或管理 OpenAI 兼容服务</summary>
+      <summary>{tr('添加或管理 OpenAI 兼容服务')}</summary>
       <p className="hint">
-        在本机登记服务。更换地址或型号请另建配置，原密钥不会转移。仅限 HTTPS 或本机地址。
+        {tr('在本机登记服务。更换地址或型号请另建配置，原密钥不会转移。仅限 HTTPS 或本机地址。')}
       </p>
       <label>
         {tr('服务名称')}
@@ -350,7 +370,7 @@ export function CompatibleService({
           checked={form.supportsEffort}
           onChange={(e) => edit({ ...form, supportsEffort: e.target.checked })}
         />{' '}
-        服务支持 reasoning_effort 的低、中、高三档
+        {tr('服务支持 reasoning_effort 的低、中、高三档')}
       </label>
       {local && (
         <label>
@@ -359,7 +379,7 @@ export function CompatibleService({
             checked={form.localWithoutKey}
             onChange={(e) => edit({ ...form, localWithoutKey: e.target.checked })}
           />{' '}
-          本机服务无需密钥
+          {tr('本机服务无需密钥')}
         </label>
       )}
       <button

@@ -14,7 +14,7 @@ import {
 } from './api'
 import { getState, persistPending, writeState } from './recovery'
 import { Dialog } from './Panels'
-import { useLocale } from './locale'
+import { tr } from './locale'
 
 type Preview = {
   models: { model: string; sisterModels: Record<string, string> }
@@ -22,11 +22,16 @@ type Preview = {
   digest: string
   maxCalls: number
 }
+type GraphMode = 'standard' | 'deep'
+type OutputLanguage = 'zh-CN' | 'en' | 'ja'
 export function ResearchGraph({
   w,
   setup,
   materials,
   question,
+  initialLimits,
+  initialMode = 'deep',
+  initialOutputLanguage,
   close,
   open,
   team,
@@ -35,6 +40,15 @@ export function ResearchGraph({
   setup: Setup
   materials: Material[]
   question: string
+  initialLimits?: Partial<{
+    maxDepth: number
+    maxNodes: number
+    parallel: number
+    sisterParallel: number
+    maxCalls: number
+  }>
+  initialMode?: GraphMode
+  initialOutputLanguage?: OutputLanguage
   close: () => void
   open: (run: string) => void
   team: () => void
@@ -42,29 +56,25 @@ export function ResearchGraph({
   const key = 'research:' + w
   const [text, edit] = useState(question)
   const [limits, set] = useState({
-    maxDepth: 1,
-    maxNodes: 3,
-    parallel: 1,
-    sisterParallel: 2,
-    maxCalls: setup.preferences?.limit ?? 0,
+    maxDepth: initialLimits?.maxDepth ?? 1,
+    maxNodes: initialLimits?.maxNodes ?? (initialMode === 'standard' ? 6 : 3),
+    parallel: initialLimits?.parallel ?? 1,
+    sisterParallel: initialLimits?.sisterParallel ?? 2,
+    maxCalls: initialLimits?.maxCalls ?? setup.preferences?.limit ?? 0,
   })
+  const [mode, setMode] = useState<GraphMode>(initialMode)
+  const [outputLanguage, setOutputLanguage] = useState<OutputLanguage | ''>(initialOutputLanguage ?? '')
   const [preview, show] = useState<Preview>()
   const [busy, wait] = useState(false)
   const lock = useRef(false)
   const [problem, warn] = useState('')
   const [requestId, request] = useState(id)
-  const lang = useLocale()
-  const t = (cn: string, en: string, ja: string) => (lang === 'ja' ? ja : lang === 'en' ? en : cn)
   const labels = [
-    ['maxNodes', t('最多节点', 'Node limit', '最大ノード数'), 30],
-    ['maxDepth', t('最大深度', 'Max depth', '最大深度'), 5],
-    ['parallel', t('并行分支', 'Parallel branches', '並列分岐数'), 4],
-    ['sisterParallel', t('成员并发', 'Parallel members', '並列メンバー数'), 4],
-    [
-      'maxCalls',
-      t('最多模型请求', 'Model call limit', '呼び出し上限'),
-      Math.min(5000, setup.preferences?.limit ?? 5000),
-    ],
+    ['maxNodes', tr('最多节点'), 30],
+    ['maxDepth', tr('最大深度'), 5],
+    ['parallel', tr('并行分支'), 4],
+    ['sisterParallel', tr('成员并发'), 4],
+    ['maxCalls', tr('最多模型请求'), Math.min(5000, setup.preferences?.limit ?? 5000)],
   ] as const
   const valid =
     !!materials.length &&
@@ -81,13 +91,15 @@ export function ResearchGraph({
       sourceIds: materials.map((m) => m.id),
       requestId,
       ...limits,
+      mode,
+      ...(outputLanguage ? { outputLanguage } : {}),
     }
     try {
       if (!preview) {
         show(await api.post<Preview>('/research/runs/preview', body))
         return
       }
-      if (getState(key)) throw Error('请先核对上一次研究的启动回执。')
+      if (getState(key)) throw Error(tr('请先核对上一次研究的启动回执。'))
       await persistPending(key, requestId)
       let rid: string | undefined
       try {
@@ -108,7 +120,7 @@ export function ResearchGraph({
         const receipt = await api.get<Receipt>('/receipts/' + url(requestId))
         if (receipt.status === 'completed') rid = receipt.runId
       }
-      if (!rid) throw Error('启动结果未确认，请查看研究历史，不会重复发送。')
+      if (!rid) throw Error(tr('启动结果未确认，请查看研究历史，不会重复发送。'))
       writeState(key, '')
       await refresh(paths.studies(w))
       open(rid)
@@ -120,25 +132,60 @@ export function ResearchGraph({
     }
   }
   return (
-    <Dialog
-      title={t('多分支研究与并行复核', 'Research graph and parallel review', '分岐調査と並列レビュー')}
-      close={close}
-      wide
-    >
+    <Dialog title={tr('多分支研究与并行复核')} close={close} wide>
       <div className="issue-form">
         <p>
-          {t(
-            '使用原生研究流程。仅交接下方摘录，不传私注。总管与已配置的协作者可以参与，分支计划另行审批。',
-            'Only the excerpts below go to the native workflow. All listed roles may take part. Branch plans require approval.',
-            '表示された抜粋のみを調査に渡します。表示された担当者が参加でき、分岐計画は別途承認します。',
-          )}
+          {tr('使用原生研究流程。仅交接下方摘录，不传私注。总管与已配置的协作者可以参与，分支计划另行审批。')}
         </p>
         <p>{materials.map((m) => m.name).join(' · ')}</p>
         <fieldset disabled={busy || !!preview}>
           <label>
-            {t('研究问题', 'Question', '調査課題')}
+            {tr('研究问题')}
             <textarea rows={3} value={text} maxLength={4000} onChange={(e) => edit(e.target.value)} />
           </label>
+          <div className="graph-parameters">
+            <label>
+              {tr('研究模式')}
+              <select
+                aria-label={tr('研究模式')}
+                value={mode}
+                onChange={(e) => {
+                  const next = e.target.value as GraphMode
+                  setMode(next)
+                  if (next === 'standard')
+                    set((prior) => ({
+                      ...prior,
+                      maxDepth: 1,
+                      maxNodes: 6,
+                      parallel: 1,
+                      sisterParallel: 2,
+                    }))
+                }}
+              >
+                <option value="deep">{tr('深度研究')}</option>
+                <option value="standard">{tr('标准研究')}</option>
+              </select>
+            </label>
+            <label>
+              {tr('输出语言')}
+              <select
+                aria-label={tr('输出语言')}
+                value={outputLanguage}
+                onChange={(e) => setOutputLanguage(e.target.value as OutputLanguage | '')}
+              >
+                <option value="">{tr('沿用原语言语义')}</option>
+                <option value="zh-CN">{tr('简体中文')}</option>
+                <option value="en">English</option>
+                <option value="ja">{tr('日本語')}</option>
+              </select>
+            </label>
+          </div>
+          <p className="hint">
+            {mode === 'standard'
+              ? tr('标准模式使用单节点和精简复核；扩大节点、深度或并行范围会被拒绝。')
+              : tr('深度模式按下方节点、深度与并发上限执行。')}{' '}
+            {tr('预览不调用模型；启动仍受项目权限与调用预算约束。')}
+          </p>
           <div className="graph-parameters">
             {labels.map(([k, name, max]) => (
               <label key={k}>
@@ -157,13 +204,15 @@ export function ResearchGraph({
         </fieldset>
         {!setup.sisters.length && (
           <button className="secondary" onClick={team}>
-            {t('添加协作者', 'Add a member', 'メンバーを追加')}
+            {tr('添加协作者')}
           </button>
         )}
         {preview && (
           <>
             <b>
-              {preview.models.model} · {preview.maxCalls} {t('次调用上限', 'calls at most', '回まで')}
+              {mode === 'standard' ? tr('标准研究') : tr('深度研究')} ·{' '}
+              {outputLanguage || tr('沿用原语言语义')} · {preview.models.model} ·{' '}
+              {tr('最多 {count} 次调用').replace('{count}', String(preview.maxCalls))}
             </b>
             {Object.entries(preview.models.sisterModels).map(([role, m]) => (
               <span key={role}>
@@ -184,13 +233,11 @@ export function ResearchGraph({
                 request(id())
               }}
             >
-              {t('修改', 'Edit', '修正')}
+              {tr('修改')}
             </button>
           )}
           <button className="primary" disabled={!valid || busy || !setup.sisters.length} onClick={confirm}>
-            {preview
-              ? t('确认发起研究', 'Start research', '調査開始を承認')
-              : t('预览实际摘录', 'Preview excerpts', '抜粋を確認')}
+            {preview ? tr('确认发起研究') : tr('预览实际摘录')}
           </button>
         </div>
       </div>

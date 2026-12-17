@@ -476,3 +476,22 @@ def test_saved_copy_and_reread_use_imported_page_end_after_author_repairs_interp
         text = "\n".join(p.text for p in Document(path).paragraphs)
         assert fixed in text and qualifier in text and "订正漏掉的否定词。" in text
         assert "作者已采用" in text and "草稿" not in text and len(calls) == 1
+
+
+def test_issue_reply_updates_only_selected_items_and_keeps_prior_version():
+    pages = {1: "原表只列在册户。"}
+    body = "只列在册户 [1:1]。"
+    base = deliver(pages, body)["versions"][0]
+    base["issues"] = [{"question": f"第 {i} 条", "decision": "待核", "reason": "未答"} for i in range(1, 12)]
+    for i, item in enumerate(base["issues"], 1):
+        if i not in (4, 8):
+            item["decision"] = "保留"
+    before = [dict(item) for item in base["issues"]]
+    digest = base["deliveryDigest"]
+    newer = deliver(pages, body, base=base, issue_checks=[
+        {"index": i, "decision": "修订", "reason": f"补入原句 {i} [1:1]。"} for i in (4, 8)
+    ])["versions"][0]
+    assert base["issues"] == before and base["deliveryDigest"] == digest
+    assert [i for i, (old, new) in enumerate(zip(base["issues"], newer["issues"]), 1) if old != new] == [4, 8]
+    assert all(row["decision"] == "修订" for row in newer["issues"][3:4] + newer["issues"][7:8])
+    assert newer["deliveryDigest"] != digest and newer["baseVersion"] == base["number"]

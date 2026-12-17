@@ -1,45 +1,175 @@
 import { useEffect, useState } from 'react'
-import { api, err, paths, refresh, url } from './api'
+import { api, err, id, paths, refresh, url, useGet, type Material, type ServiceCatalog } from './api'
 import { GitHubLogin, useGitHub } from './GitHubLogin'
-import { useLocale } from './locale'
+import { tr, useLocale } from './locale'
 
-function useWords() {
-  const l = useLocale()
-  return (zh: string, en: string, ja: string) => (l === 'en' ? en : l === 'ja' ? ja : zh)
-}
 type Start = { url: string; ticket: string }
-export function McpAccounts({ w }: { w: string }) {
+type Receipt = {
+  receiptId?: string
+  requestId?: string
+  connection?: string
+  revision?: number
+  waiting?: boolean
+  error?: string
+}
+export type McpLink = {
+  provider?: string
+  account?: string
+  url?: string
+  path?: string
+  name: string
+  server?: string
+  collections?: { key: string; name: string }[]
+  grant: string
+  tools?: Record<string, { schema: unknown; access?: string }>
+  needsLogin?: boolean
+  loggedIn?: boolean
+  revoked?: boolean
+  local?: boolean
+  roles?: Record<string, string[]>
+}
+export type McpAccount = {
+  id: string
+  connection: string
+  provider?: string
+  account?: string
+  local?: boolean
+  loggedIn?: boolean
+  revoked?: boolean
+  roles?: Record<string, string[]>
+  selected?: string[]
+}
+export type McpAccountData = {
+  multiMcp?: boolean
+  offline?: boolean
+  private: boolean
+  connections: Record<string, McpLink>
+  accounts?: McpAccount[]
+}
+type SearchMatch = {
+  id: string
+  connection: string
+  provider?: string
+  account?: string
+  tool: string
+  access?: string
+  local?: boolean
+}
+type SearchResult = {
+  action: 'search'
+  matches: SearchMatch[]
+  calls: number
+  network: boolean
+  receiptId?: string
+}
+type LookupResult = {
+  action: 'lookup'
+  operation?: unknown
+  receipt?: { state: string; result: unknown }
+  receiptId?: string
+}
+const fallbackProviders = [
+  { id: 'github', offline: 'unavailable' as const },
+  { id: 'notion', offline: 'unavailable' as const },
+  { id: 'obsidian', offline: 'local-only' as const },
+  { id: 'zotero', offline: 'local-only' as const },
+  { id: 'folder', offline: 'local-only' as const },
+  { id: 'generic', offline: 'unavailable' as const },
+]
+
+export function McpAccounts({
+  w,
+  data,
+  post,
+  busy,
+}: {
+  w: string
+  data: McpAccountData
+  post: (body: object) => Promise<unknown>
+  busy: boolean
+}) {
   const path = '/workspaces/' + url(w) + '/market/tools'
-  const t = useWords()
-  const { data } = useGitHub(w)
-  const [busy, wait] = useState(false)
-  const [label, name] = useState('')
-  const [error, fail] = useState('')
+  useLocale()
+  const github = useGitHub(w)
+  const catalog = useGet<ServiceCatalog>('/service-catalog')
+  const [provider, chooseProvider] = useState('github')
+  const [account, name] = useState('')
+  const [address, change] = useState('')
+  const [token, setToken] = useState('')
+  const [folder, setFolder] = useState('')
   const [pending, set] = useState<Start>()
+  const [working, wait] = useState(false)
   const [notice, show] = useState('')
-  async function start(account: string, github: boolean) {
-    if (busy || pending) return
+  const [problem, warn] = useState('')
+  const [query, find] = useState('')
+  const [matches, setMatches] = useState<SearchMatch[]>([])
+  const [searchReceipt, setSearchReceipt] = useState('')
+  const [lookupId, setLookupId] = useState('')
+  const [lookup, setLookup] = useState<LookupResult>()
+  const providers = catalog.data?.providers?.length ? catalog.data.providers : fallbackProviders
+  const externalBlocked = !!data.offline || data.private
+  const selected = providers.find((item) => item.id === provider)
+  const external = selected?.offline === 'unavailable'
+  const providerName = (value: string) => {
+    const names: Record<string, string> = {
+      github: 'GitHub',
+      notion: 'Notion',
+      obsidian: 'Obsidian',
+      zotero: 'Zotero',
+      folder: '本地文件夹',
+      generic: '通用 MCP',
+    }
+    return names[value] ? tr(names[value]) : value
+  }
+  const receiptNote = (receipt?: Receipt) => {
+    const receiptId = receipt?.receiptId ?? receipt?.requestId
+    if (receiptId) show(tr('回执 ') + receiptId)
+  }
+  async function add() {
+    if (busy || working || pending) return
+    const needsAccount = provider !== 'zotero'
+    if (needsAccount && !account.trim()) return warn(tr('请填写账户名称。'))
+    if ((provider === 'obsidian' || provider === 'folder') && !folder.trim())
+      return warn(tr('请选择本机目录。'))
+    if (provider === 'generic' && !address.trim()) return warn(tr('请填写 MCP 服务地址。'))
+    if (provider === 'github' && !github.data?.accounts.includes(account))
+      return warn(tr('请先连接 GitHub 账户。'))
+    if (external && externalBlocked) return warn(tr('离线或仅本机模式下不能连接外部账户。'))
     wait(true)
-    fail('')
+    warn('')
     show('')
     try {
-      if (github) {
-        await api.post(path, { action: 'connectGitHub', account })
-        await refresh(path)
-        show(
-          t(
-            '连接成功，可在下方选择只读操作。',
-            'Connected. Choose a read operation below.',
-            '接続しました。下の一覧から読み取り操作を選んでください。',
-          ),
-        )
-      } else {
-        const stage = await api.post<Start>(path, { action: 'notionLogin', account })
+      if (provider === 'notion') {
+        const stage = await api.post<Start & Receipt>(path, {
+          action: 'notionLogin',
+          account: account.trim(),
+          requestId: id(),
+        })
+        receiptNote(stage)
         set(stage)
         await window.misakaDesktop?.openAuthorization?.(stage.url)
+        return
       }
+      const body: object = {
+        action:
+          provider === 'zotero'
+            ? 'connectZotero'
+            : provider === 'github'
+              ? 'connectGitHub'
+              : provider === 'obsidian'
+                ? 'connectObsidian'
+                : provider === 'folder'
+                  ? 'connectFolder'
+                  : 'connectMcp',
+        requestId: id(),
+        ...(needsAccount ? { account: account.trim() } : {}),
+        ...(provider === 'obsidian' || provider === 'folder' ? { path: folder.trim() } : {}),
+        ...(provider === 'generic' ? { url: address.trim(), token } : {}),
+      }
+      setToken('')
+      receiptNote((await post(body)) as Receipt | undefined)
     } catch (e) {
-      fail(err(e))
+      warn(err(e))
     } finally {
       wait(false)
     }
@@ -61,17 +191,11 @@ export function McpAccounts({ w }: { w: string }) {
         }
         set(undefined)
         name('')
-        show(
-          t(
-            '已连接 Notion，请在下方选择操作。',
-            'Notion connected. Choose an operation below.',
-            'Notion に接続しました。操作を選択してください。',
-          ),
-        )
+        show(tr('已连接 Notion，请在下方选择操作。'))
         await refresh(path)
       } catch (e) {
         if (live) {
-          fail(err(e))
+          warn(err(e))
           set(undefined)
         }
       }
@@ -82,85 +206,275 @@ export function McpAccounts({ w }: { w: string }) {
       clearTimeout(timer)
     }
   }, [pending, path])
+  async function search() {
+    if (busy || working) return
+    const result = (await post({ action: 'search', query, requestId: id() })) as SearchResult | undefined
+    if (!result) return
+    setMatches(result.matches)
+    setSearchReceipt(result.receiptId ?? '')
+  }
+  async function select(match: SearchMatch) {
+    if (busy || working) return
+    const receipt = (await post({
+      action: 'select',
+      tool: match.tool,
+      connection: match.connection,
+      requestId: id(),
+    })) as Receipt | undefined
+    receiptNote(receipt)
+  }
+  async function lookupReceipt() {
+    if (busy || working || !lookupId.trim()) return
+    const result = (await post({
+      action: 'lookup',
+      id: lookupId.trim(),
+      requestId: id(),
+    })) as LookupResult | undefined
+    if (result) setLookup(result)
+  }
+  const disabled = busy || working || !!pending
   return (
-    <>
-      <GitHubLogin w={w} />
-      {data?.accounts.map((a) => (
-        <button
-          key={a}
-          className="secondary"
-          type="button"
-          disabled={busy || !!pending}
-          onClick={() => void start(a, true)}
-        >
-          {t('绑定只读 GitHub 资料', 'Connect read-only GitHub', 'GitHub の読み取り専用接続')} · @{a}
-        </button>
-      ))}
-      <details>
-        <summary>
-          {t('连接 Notion 工作区', 'Connect a Notion workspace', 'Notion ワークスペースと接続')}
-        </summary>
-        <p className="hint">
-          {t(
-            '在浏览器选择工作区。同名重连后需重新绑定技能。可查找页面、读取正文和逐次确认新建页面。',
-            'Choose a workspace in your browser. Reconnecting the same label resets skill bindings. Reads and new pages require confirmation.',
-            'ブラウザーでワークスペースを選択します。同じ名前で再接続するとスキルの再登録が必要です。操作ごとに承認します。',
-          )}
+    <section className="mcp-account-panel">
+      <div className="market-heading">
+        <strong>{tr('MCP 多账户')}</strong>
+        <span>
+          {providers.length} {tr('类提供者')}
+        </span>
+      </div>
+      <p className="hint">
+        {tr('同名工具按账户和授权隔离。外部查询与写入先预览，确认后才发送；结果未知时只回查，不自动重发。')}
+      </p>
+      {externalBlocked && (
+        <p className="market-note">
+          {tr('离线或仅本机模式：只显示本机能力，外部账户的添加、重连和调用已禁用。')}
         </p>
+      )}
+      <div className="mcp-provider-grid">
+        {providers.map((item) => (
+          <article key={item.id}>
+            <b>{providerName(item.id)}</b>
+            <small>{item.offline === 'local-only' ? tr('仅本机可用') : tr('外部账户')}</small>
+            {'tools' in item && Array.isArray(item.tools) && item.tools.length > 0 && (
+              <small>
+                {item.tools.length} {tr('项工具')}
+              </small>
+            )}
+          </article>
+        ))}
+      </div>
+      {!externalBlocked && <GitHubLogin w={w} />}
+      <details open>
+        <summary>{tr('添加 MCP 账户')}</summary>
         <label>
-          {t('连接名称', 'Connection label', '接続名')}
-          <input
-            value={label}
-            disabled={busy || !!pending}
-            maxLength={80}
-            onChange={(e) => name(e.target.value)}
-          />
-        </label>
-        {!pending ? (
-          <button
-            className="secondary"
-            type="button"
-            disabled={!label.trim() || busy}
-            onClick={() => void start(label, false)}
+          {tr('提供者')}
+          <select
+            aria-label={tr('MCP 提供者')}
+            value={provider}
+            disabled={disabled}
+            onChange={(e) => {
+              chooseProvider(e.target.value)
+              warn('')
+            }}
           >
-            {t('在浏览器授权 Notion', 'Authorize Notion in browser', 'ブラウザーで Notion を認証')}
-          </button>
-        ) : (
+            {providers.map((item) => (
+              <option
+                key={item.id}
+                value={item.id}
+                disabled={externalBlocked && item.offline === 'unavailable'}
+              >
+                {providerName(item.id)}
+              </option>
+            ))}
+          </select>
+        </label>
+        {provider !== 'zotero' &&
+          (provider === 'github' ? (
+            <label>
+              {tr('GitHub 账户')}
+              <select
+                aria-label={tr('GitHub 账户')}
+                value={account}
+                disabled={disabled}
+                onChange={(e) => name(e.target.value)}
+              >
+                <option value="">{tr('选择账户…')}</option>
+                {(github.data?.accounts ?? []).map((value) => (
+                  <option key={value} value={value}>
+                    @{value}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : (
+            <label>
+              {tr('账户名称')}
+              <input
+                aria-label={tr('MCP 账户名称')}
+                value={account}
+                maxLength={80}
+                disabled={disabled}
+                onChange={(e) => name(e.target.value)}
+              />
+            </label>
+          ))}
+        {(provider === 'obsidian' || provider === 'folder') && (
           <>
-            <p>{t('等待浏览器授权…', 'Waiting for approval…', '承認を待っています…')}</p>
+            <label>
+              {tr('本机目录')}
+              <input
+                aria-label={tr('MCP 本机目录')}
+                value={folder}
+                disabled={disabled}
+                onChange={(e) => setFolder(e.target.value)}
+              />
+            </label>
+            {window.misakaDesktop?.chooseDirectory && (
+              <button
+                type="button"
+                className="secondary"
+                disabled={disabled}
+                onClick={() =>
+                  void window.misakaDesktop?.chooseDirectory?.().then((value) => value && setFolder(value))
+                }
+              >
+                {tr('选择目录')}
+              </button>
+            )}
+            <p className="hint">{tr('只访问明确选择且未重定向的目录。')}</p>
+          </>
+        )}
+        {provider === 'generic' && (
+          <>
+            <label>
+              {tr('服务地址')}
+              <input
+                aria-label={tr('MCP 服务地址')}
+                value={address}
+                disabled={disabled}
+                onChange={(e) => change(e.target.value)}
+                placeholder="https://…/mcp"
+              />
+            </label>
+            <label>
+              {tr('访问令牌（可选）')}
+              <input
+                aria-label={tr('MCP 访问令牌')}
+                type="password"
+                autoComplete="off"
+                value={token}
+                disabled={disabled}
+                onChange={(e) => setToken(e.target.value)}
+              />
+            </label>
+          </>
+        )}
+        {external && externalBlocked && <p className="hint">{tr('当前模式已禁用此外部提供者。')}</p>}
+        <button
+          type="button"
+          className="secondary"
+          disabled={disabled || (external && externalBlocked)}
+          onClick={() => void add()}
+        >
+          {provider === 'notion' ? tr('在浏览器授权 Notion') : tr('添加并获取回执')}
+        </button>
+        {pending && (
+          <div className="market-sample">
+            <p>{tr('等待浏览器授权…')}</p>
             {window.misakaDesktop?.openAuthorization ? (
               <button
                 className="text-btn"
                 type="button"
                 onClick={() =>
-                  void window.misakaDesktop?.openAuthorization?.(pending.url).catch((e) => fail(err(e)))
+                  void window.misakaDesktop?.openAuthorization?.(pending.url).catch((e) => warn(err(e)))
                 }
               >
-                {t('重新打开', 'Reopen', '開き直す')}
+                {tr('重新打开')}
               </button>
             ) : (
               <a href={pending.url} target="_blank" rel="noreferrer">
-                {t('打开授权页', 'Open authorization page', '認証ページを開く')}
+                {tr('打开官方授权页')}
               </a>
             )}
             <button
-              className="text-btn"
               type="button"
+              className="text-btn"
               onClick={() => {
                 void api
                   .post(path, { action: 'notionCancel', ticket: pending.ticket })
-                  .catch((e) => fail(err(e)))
+                  .catch((e) => warn(err(e)))
                 set(undefined)
               }}
             >
-              {t('取消', 'Cancel', 'キャンセル')}
+              {tr('取消')}
             </button>
-          </>
+          </div>
         )}
       </details>
-      {error && <p role="alert">{error}</p>}
-      {notice && <p role="status">{notice}</p>}
-    </>
+      <details>
+        <summary>{tr('检索工具与查询回执')}</summary>
+        <label>
+          {tr('本机工具目录检索')}
+          <input
+            aria-label={tr('MCP 工具检索')}
+            value={query}
+            disabled={disabled}
+            onChange={(e) => find(e.target.value)}
+          />
+        </label>
+        <button type="button" className="secondary" disabled={disabled} onClick={() => void search()}>
+          {tr('检索本机目录')}
+        </button>
+        {searchReceipt && (
+          <small role="status">
+            {tr('检索回执 ')}
+            {searchReceipt}
+          </small>
+        )}
+        <div className="market-list">
+          {matches.map((match) => (
+            <article key={match.id + ':' + match.tool}>
+              <b>{match.tool}</b>
+              <small>
+                {providerName(match.provider ?? '')} · {match.account || match.connection} ·{' '}
+                {match.access || 'read'}
+              </small>
+              <button
+                type="button"
+                className="text-btn"
+                disabled={disabled}
+                onClick={() => void select(match)}
+              >
+                {tr('选为默认账户')}
+              </button>
+            </article>
+          ))}
+        </div>
+        <label>
+          {tr('按回执编号查询')}
+          <input
+            aria-label={tr('MCP 回执编号')}
+            value={lookupId}
+            disabled={disabled}
+            onChange={(e) => setLookupId(e.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          className="secondary"
+          disabled={disabled || !lookupId.trim()}
+          onClick={() => void lookupReceipt()}
+        >
+          {tr('查询本机回执')}
+        </button>
+        {lookup && <pre role="status">{JSON.stringify(lookup, null, 2)}</pre>}
+      </details>
+      {notice && (
+        <p className="market-note" role="status">
+          {notice}
+        </p>
+      )}
+      {problem && <p role="alert">{problem}</p>}
+    </section>
   )
 }
 
@@ -186,21 +500,21 @@ export function simpleForm(provider: string | undefined, tool: string) {
   return (provider === 'notion' || provider === 'github') && !!formFields[tool.slice(4)]
 }
 export function McpForm({ tool, change }: { tool: string; change: (args: Args) => void }) {
-  const t = useWords()
+  useLocale()
   const [fields, set] = useState<Value>({})
   const name = tool.slice(4)
   const labels: Value = {
-    id: t('页面链接或 ID', 'Page link or ID', 'ページの URL または ID'),
-    page_id: t('父页面 ID', 'Parent page ID', '親ページ ID'),
-    title: t('新页面标题', 'New page title', '新しいページ名'),
-    content: t('笔记正文', 'Note', '本文'),
-    query: t('检索词', 'Search terms', '検索語'),
-    owner: t('仓库所有者', 'Owner', '所有者'),
-    repo: t('仓库名', 'Repository', 'リポジトリ'),
-    path: t('文件路径', 'File path', 'ファイルのパス'),
-    ref: t('分支或提交（可选）', 'Branch or commit (optional)', 'ブランチ・コミット（任意）'),
-    issue_number: t('Issue 编号', 'Issue number', 'Issue 番号'),
-    discussion_number: t('讨论编号', 'Discussion number', '議論番号'),
+    id: tr('页面链接或 ID'),
+    page_id: tr('父页面 ID'),
+    title: tr('新页面标题'),
+    content: tr('笔记正文'),
+    query: tr('检索词'),
+    owner: tr('仓库所有者'),
+    repo: tr('仓库名'),
+    path: tr('文件路径'),
+    ref: tr('分支或提交（可选）'),
+    issue_number: tr('Issue 编号'),
+    discussion_number: tr('讨论编号'),
   }
   function update(key: string, v: string) {
     const next = { ...fields, [key]: v }
@@ -247,8 +561,8 @@ export function SaveMcpSource({
   account: string
   partial: boolean
 }) {
-  const t = useWords()
-  const [result, set] = useState('')
+  useLocale()
+  const [result, set] = useState<Material>()
   const [busy, wait] = useState(false)
   const [error, warn] = useState('')
   async function save() {
@@ -262,7 +576,7 @@ export function SaveMcpSource({
         { type: 'text/plain' },
       )
       const material = await api.file(paths.sources(w), file)
-      set(material.name)
+      set(material)
       await refresh(paths.sources(w))
     } catch (e) {
       warn(err(e))
@@ -273,24 +587,15 @@ export function SaveMcpSource({
   return (
     <>
       {partial ? (
-        <p role="alert">
-          {t(
-            '仅收到部分结果，请缩小查询后再导入。',
-            'Only a partial result is available. Narrow the query before importing.',
-            '一部のみ取得しました。範囲を狭めてから取り込んでください。',
-          )}
-        </p>
+        <p role="alert">{tr('仅收到部分结果，请缩小查询后再导入。')}</p>
       ) : result ? (
         <p role="status">
-          {t('已导入', 'Imported', '取込済み')} · {result}
+          {tr('已导入')} · {result.name} · {tr('回执 ')}
+          {result.id}
         </p>
       ) : (
         <button type="button" className="secondary" disabled={busy} onClick={() => void save()}>
-          {t(
-            '将本次结果作为本机材料导入',
-            'Import this result as a local source',
-            '結果をローカル資料に追加',
-          )}
+          {tr('将本次结果作为本机材料导入')}
         </button>
       )}
       {error && <p role="alert">{error}</p>}
@@ -319,7 +624,7 @@ export function scalarSchema(raw: unknown): Fields | undefined {
   return schema
 }
 export function ScalarMcpForm({ schema, change }: { schema: Fields; change: (args: Args) => void }) {
-  const t = useWords()
+  useLocale()
   const [fields, set] = useState<Value>({})
   function update(k: string, value: string) {
     const next = { ...fields, [k]: value }
@@ -340,15 +645,15 @@ export function ScalarMcpForm({ schema, change }: { schema: Fields; change: (arg
           required: schema.required?.includes(key),
           onChange: (event: { target: { value: string } }) => update(key, event.target.value),
         }
-        const title = ['query', 'q', 'keywords'].includes(key) ? t('检索词', 'Search terms', '検索語') : key
+        const title = ['query', 'q', 'keywords'].includes(key) ? tr('检索词') : key
         return (
           <label key={key}>
             {title}
             {field.type === 'boolean' ? (
               <select aria-label={title} {...props}>
                 <option value="">—</option>
-                <option value="true">{t('是', 'Yes', 'はい')}</option>
-                <option value="false">{t('否', 'No', 'いいえ')}</option>
+                <option value="true">{tr('是')}</option>
+                <option value="false">{tr('否')}</option>
               </select>
             ) : field.enum ? (
               <select aria-label={title} {...props}>

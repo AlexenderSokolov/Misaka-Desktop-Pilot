@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BookOpenText, CornerDownLeft } from 'lucide-react'
-import { useLocale } from './locale'
+import { tr, useLocale } from './locale'
 import { api, err, paths, refresh, url, type Material } from './api'
 
 export type Note = { path: string; text: string; file: File }
@@ -47,10 +47,11 @@ export function Vault({ w, onImport }: { w: string; onImport: (ids: string[]) =>
     [note, pick] = useState<Note>()
   const [term, type] = useState(''),
     [busy, wait] = useState(false),
-    [status, say] = useState('')
+    [status, say] = useState<
+      { kind: 'scan'; rows: number; skipped: number } | { kind: 'note'; path: string } | { kind: 'error'; text: string } | null
+    >(null)
   const input = useRef<HTMLInputElement>(null)
-  const language = useLocale()
-  const t = (zh: string, en: string, ja: string) => (language === 'ja' ? ja : language === 'en' ? en : zh)
+  useLocale()
   const query = term.trim().toLocaleLowerCase()
   const results = notes.filter(
     (n) => !query || n.path.toLocaleLowerCase().includes(query) || n.text.toLocaleLowerCase().includes(query),
@@ -62,7 +63,7 @@ export function Vault({ w, onImport }: { w: string; onImport: (ids: string[]) =>
   async function scan(files: File[]) {
     if (!files.length) return
     wait(true)
-    say('')
+    say(null)
     pick(undefined)
     set([])
     let size = 0,
@@ -80,14 +81,9 @@ export function Vault({ w, onImport }: { w: string; onImport: (ids: string[]) =>
         rows.push({ path, text: await file.text(), file })
       }
       set(rows)
-      say(
-        t('已读取', 'Indexed', '読み込み済み') +
-          ' ' +
-          rows.length +
-          (skipped ? ' · ' + t('已跳过', 'Skipped', 'スキップ') + ' ' + skipped : ''),
-      )
+      say({ kind: 'scan', rows: rows.length, skipped })
     } catch (e) {
-      say(err(e))
+      say({ kind: 'error', text: err(e) })
     } finally {
       wait(false)
     }
@@ -105,9 +101,9 @@ export function Vault({ w, onImport }: { w: string; onImport: (ids: string[]) =>
       const result = (await api.file(base + '/market/folder/' + key + '/materials', note.file)) as Material
       await refresh(paths.sources(w), base + '/market/origins', base + '/desk')
       await onImport([result.id])
-      say(t('已导入', 'Imported', '読み込み完了') + ' · ' + note.path)
+      say({ kind: 'note', path: note.path })
     } catch (e) {
-      say(err(e))
+      say({ kind: 'error', text: err(e) })
     } finally {
       wait(false)
     }
@@ -134,7 +130,7 @@ export function Vault({ w, onImport }: { w: string; onImport: (ids: string[]) =>
         <BookOpenText />
         <h3>Obsidian · Vault</h3>
         <button className="secondary" disabled={busy} onClick={() => input.current?.click()}>
-          {t('选择笔记库', 'Choose vault', '保管庫を選択')}
+          {tr('选择笔记库')}
         </button>
       </div>
       <input
@@ -150,20 +146,27 @@ export function Vault({ w, onImport }: { w: string; onImport: (ids: string[]) =>
         }}
       />
       <p className="hint">
-        {t(
-          '在本机按文件名和正文查找 Markdown，仅将选中的笔记导入项目。',
-          'Search local Markdown and import only the note you select.',
-          '端末の Markdown を検索し、選択したノートだけを追加します。',
-        )}
+        {tr('在本机按文件名和正文查找 Markdown，仅将选中的笔记导入项目。')}
       </p>
-      {status && <p role="status">{status}</p>}
+      {status && (
+        <p role="status">
+          {status.kind === 'scan'
+            ? tr('已读取') +
+              ' ' +
+              status.rows +
+              (status.skipped ? ' · ' + tr('已跳过') + ' ' + status.skipped : '')
+            : status.kind === 'note'
+              ? tr('已导入') + ' · ' + status.path
+              : status.text}
+        </p>
+      )}
       {!!notes.length && (
         <>
           <div className="desk-line">
             <input
               type="search"
               aria-label="Obsidian Search"
-              placeholder={t('笔记或原句', 'Title or passage', 'ノート名または本文')}
+              placeholder={tr('笔记或原句')}
               value={term}
               onChange={(e) => type(e.target.value)}
             />
@@ -173,23 +176,17 @@ export function Vault({ w, onImport }: { w: string; onImport: (ids: string[]) =>
               onClick={() => {
                 set([])
                 pick(undefined)
-                say('')
+                say(null)
                 type('')
               }}
             >
-              {t('断开', 'Disconnect', '切断')}
+              {tr('断开')}
             </button>
           </div>
           <div className="market-list">
             {results.slice(0, 80).map(nav)}
             {results.length > 80 && (
-              <small>
-                {t(
-                  '仅列前 80 条，请缩小范围。',
-                  'Showing first 80 results. Refine the search.',
-                  '先頭の80件を表示。検索条件を絞ってください。',
-                )}
-              </small>
+              <small>{tr('仅列前 80 条，请缩小范围。')}</small>
             )}
           </div>
         </>
@@ -199,7 +196,7 @@ export function Vault({ w, onImport }: { w: string; onImport: (ids: string[]) =>
           <div className="market-heading">
             <b>{note.path}</b>
             <button className="secondary" disabled={busy} onClick={add}>
-              {t('导入本条笔记', 'Import note', 'このノートを追加')}
+              {tr('导入本条笔记')}
             </button>
           </div>
           <pre ref={excerpt} className="vault-note">
@@ -214,11 +211,11 @@ export function Vault({ w, onImport }: { w: string; onImport: (ids: string[]) =>
             )}
           </pre>
           <div className="desk-line">
-            {t('出链', 'Outgoing', 'リンク')}
+            {tr('出链')}
             {linked.outgoing.map(nav)}
           </div>
           <div className="desk-line">
-            {t('反向链接', 'Backlinks', 'バックリンク')}
+            {tr('反向链接')}
             {linked.incoming.map(nav)}
           </div>
         </>

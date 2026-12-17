@@ -388,7 +388,8 @@ def _common(con, run, docs, focus=None):
             + f"\nThe graph: `{os.path.join(run['workspace'], views.graph_path(run))}`; every possibility raised and where "
             f"it went: `{os.path.join(run['workspace'], views.paths_path(run))}`; the complete list of materials the run "
             f"opened and downloaded, which misaka writes when the report is delivered (Appendix III): "
-            f"`{os.path.join(run['workspace'], runs.run_path(run, bundle.MANIFEST))}`.\n")
+            f"`{os.path.join(run['workspace'], runs.run_path(run, bundle.MANIFEST))}`.\n"
+            + planner.language_instruction(run))
 
 
 def prepare(con, run, cfg, worker, *, check_active=None):
@@ -666,7 +667,8 @@ def _candidate(con, run, cfg, worker, draft, review, target, check_active, *,
               + (prompt_guard.untrusted("report-line-index", adjudication.line_index(body)) if indexed else
                  prompt_guard.untrusted("report-draft", body))
               + "\n" + prompt_guard.untrusted("review-and-checks", json.dumps(extra, ensure_ascii=False))
-              + f"\nOriginal draft at {draft['path']}. " + planner.navigation(run["id"]))
+              + f"\nOriginal draft at {draft['path']}. " + planner.navigation(run["id"])
+              + (planner.language_instruction(run) if modes.is_standard(run) or attempt else ""))
     if not attempt:
         prompt += planner.evidence_block(con, run)
     if not modes.is_standard(run) and not attempt:

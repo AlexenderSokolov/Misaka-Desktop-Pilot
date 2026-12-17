@@ -25,6 +25,30 @@ _HEADING = re.compile(
     r"^(?:#{1,6}\s+|第[〇零一二三四五六七八九十百千两\d]+[编章节卷篇部]|(?:chapter|part|section|book)\s+\w+|[一二三四五六七八九十]+、|[序引结]言|前言|参考文献|附录)",
     re.IGNORECASE,
 )
+# Language packs the editing workbench offers. Anything else the machine has is not advertised.
+_OCR_LANGUAGES = ("eng", "chi_sim", "jpn")
+
+
+class OCRLanguageUnavailable(HTTPException):
+    """The machine's Tesseract lacks a language pack the OCR request named. The body keeps the
+    human-readable ``error`` string every client already renders, and adds a stable ``code`` and
+    the language names so a localized client can word the prompt itself."""
+
+    code = "ocr_language_unavailable"
+
+    def __init__(self, language, missing, available):
+        names = "、".join(missing)
+        have = "、".join(available) or "无"
+        super().__init__(
+            409,
+            f"本机 Tesseract 缺少所选 OCR 语言包（{names}），请安装语言包后重试，"
+            f"或改用可用语言（{have}）、对照原图手工录入。",
+        )
+        self.fields = {
+            "language": language,
+            "missingLanguages": list(missing),
+            "availableLanguages": list(available),
+        }
 
 
 class Browse(BaseModel):
@@ -74,7 +98,7 @@ def _languages(binary):
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         return sorted(
-            {"eng", "chi_sim", "jpn"}.intersection(
+            set(_OCR_LANGUAGES).intersection(
                 result.stdout.decode("utf8", "replace").splitlines()
             )
         )
@@ -92,10 +116,20 @@ def _environment():
     return env
 
 
+def _check_languages(binary, language):
+    """Refuse a language the machine's Tesseract does not carry before rendering or spawning it;
+    otherwise ``tesseract -l jpn`` fails and surfaces only as a generic 422."""
+    available = _languages(binary)
+    missing = [name for name in language.split("+") if name and name not in available]
+    if missing:
+        raise OCRLanguageUnavailable(language, missing, available)
+
+
 def _recognize(source, workspace, page, language):
     binary = _engine()
     if not binary:
         raise HTTPException(409, "未找到本机 Tesseract，可对照原图手工录入。")
+    _check_languages(binary, language)
     png = source.page(workspace, page, image=True).body
     env = _environment()
     try:
@@ -110,6 +144,14 @@ def _recognize(source, workspace, page, language):
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         text = result.stdout.decode("utf8").strip()
+    except subprocess.CalledProcessError as error:
+        stderr = error.stderr
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf8", "replace")
+        if "Failed loading language" in (stderr or "") or "Error opening data file" in (stderr or ""):
+            # The probe above is cached: a language pack removed since then lands here.
+            raise OCRLanguageUnavailable(language, [language], _languages(binary)) from None
+        raise HTTPException(422, "本页识别失败，请核对本机语言包或手工录入。") from None
     except (OSError, UnicodeError, subprocess.SubprocessError):
         raise HTTPException(422, "本页识别失败，请核对本机语言包或手工录入。") from None
     if not text or len(text) > 50000:

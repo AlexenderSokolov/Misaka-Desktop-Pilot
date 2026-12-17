@@ -2,7 +2,8 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { api, cache } from './api'
+import { api, cache, ServiceError } from './api'
+import { chooseLanguage } from './locale'
 import { Marketplace, MethodPicker } from './Marketplace'
 
 const method = {
@@ -22,40 +23,47 @@ const catalog = { revision: 0, history: [], catalog: [method], installed: {} }
 const wrap = (children: React.ReactNode) => (
   <QueryClientProvider client={cache}>{children}</QueryClientProvider>
 )
-function mock(entries: unknown = catalog) {
-  vi.spyOn(api, 'get').mockImplementation(
-    async <T,>(path: string) =>
-      (path === '/setup'
+function mock(entries: unknown = catalog, skills?: unknown) {
+  const get = vi.spyOn(api, 'get').mockImplementation(async <T,>(path: string) => {
+    if (path === '/web') throw new ServiceError(404, 'missing')
+    const value =
+      path.startsWith('/setup')
         ? { sisters: ['甲', '乙'] }
-        : path.endsWith('/origins')
-          ? { records: [] }
-          : path.endsWith('/tools')
-            ? { tools: {}, connections: {}, bindings: {}, history: [], private: false }
-            : path.endsWith('/desk')
-              ? {
-                  runs: [
-                    {
-                      id: 'r',
-                      status: 'done',
-                      question: '私问',
-                      versions: [{}],
-                      stages: [{ kind: 'final' }],
-                    },
-                  ],
-                }
-              : entries) as T,
-  )
+        : path.endsWith('/skills')
+          ? skills
+          : path.endsWith('/origins')
+            ? { records: [] }
+            : path.endsWith('/tools')
+              ? { tools: {}, connections: {}, bindings: {}, history: [], private: false }
+              : path.endsWith('/desk')
+                ? {
+                    runs: [
+                      {
+                        id: 'r',
+                        status: 'done',
+                        question: '私问',
+                        versions: [{}],
+                        stages: [{ kind: 'final' }],
+                      },
+                    ],
+                  }
+                : entries
+    return value as T
+  })
   HTMLDialogElement.prototype.showModal = function () {
     this.open = true
   }
   HTMLDialogElement.prototype.close = function () {
     this.open = false
   }
+  return get
 }
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   cache.clear()
+  chooseLanguage('zh-CN')
+  localStorage.clear()
 })
 it('keeps install, assignment and task selection separate', async () => {
   mock()
@@ -75,6 +83,62 @@ it('keeps install, assignment and task selection separate', async () => {
   expect(screen.getByText('确认停用')).toBeTruthy()
   expect(post).toHaveBeenCalledTimes(1)
 })
+it.each([
+  [
+    'zh-CN',
+    '发现',
+    '全部插件',
+    '搜索研究方法',
+    '按问题、材料或方法搜索',
+    '安装到当前项目 · 1.1',
+    '已安装 · 史料互证 1.1',
+    '停用',
+    '确认停用',
+  ],
+  [
+    'en',
+    'Discover',
+    'All plugins',
+    'Find a method',
+    'Search by question, material or method',
+    'Install to current project · 1.1',
+    'Installed · 史料互证 1.1',
+    'Disable',
+    'Confirm Disable',
+  ],
+  [
+    'ja',
+    '見つける',
+    'すべてのプラグイン',
+    '研究手法を検索',
+    '課題、資料、手法で検索',
+    '現在のプロジェクトにインストール · 1.1',
+    'インストール済み · 史料互证 1.1',
+    '無効にする',
+    '確認：無効にする',
+  ],
+] as const)(
+  'renders marketplace search, install and review controls in %s',
+  async (language, discover, all, searchLabel, placeholder, install, installed, disable, confirm) => {
+    chooseLanguage(language)
+    mock()
+    const post = vi
+      .spyOn(api, 'post')
+      .mockResolvedValue({ ...catalog, revision: 1, installed: { sources: local } })
+    render(wrap(<Marketplace w="project" close={() => {}} onImport={() => {}} />))
+    expect(screen.getByRole('button', { name: discover })).toBeTruthy()
+    expect(screen.getByRole('button', { name: all })).toBeTruthy()
+    expect(await screen.findByLabelText(searchLabel)).toBeTruthy()
+    expect(screen.getByPlaceholderText(placeholder)).toBeTruthy()
+    fireEvent.click(await screen.findByText('史料互证'))
+    fireEvent.click(screen.getByText(install))
+    expect(await screen.findByText(installed)).toBeTruthy()
+    fireEvent.click(screen.getByText(disable))
+    expect(screen.getByRole('button', { name: confirm })).toBeTruthy()
+    expect(post).toHaveBeenCalledTimes(1)
+  },
+)
+
 it('binds the selected version to an eligible member and flags an old choice', async () => {
   mock({ ...catalog, installed: { sources: { ...local, role: '甲' } } })
   const pick = vi.fn()
@@ -201,4 +265,49 @@ it('copies only generic workflow steps into a private method', async () => {
     tools: [],
   })
   await screen.findByText('测试停止在预览')
+})
+it('reads project setup so local-only privacy reaches the Skills directory', async () => {
+  const get = mock()
+  render(wrap(<Marketplace w="project" close={() => {}} onImport={() => {}} />))
+  await waitFor(() =>
+    expect(get.mock.calls.some(([path]) => path === '/setup?workspaceId=project')).toBe(true),
+  )
+})
+
+it('opens the 57-operation skills catalog from the market without changing method selection', async () => {
+  const skills = {
+    scope: { workspaceId: 'project', role: 'last_order', storage: 'core-role-skills' },
+    operations: [
+      {
+        id: 'list',
+        parameters: [],
+        permissions: ['local.read'],
+        cost: { network: 'none', model: 'none', billing: 'none' },
+        recipient: 'local',
+        guiPath: '/skills',
+        executionMode: 'read',
+        recovery: 'none',
+        support: 'supported',
+        reason: '',
+      },
+    ],
+  }
+  mock(catalog, skills)
+  render(wrap(<Marketplace w="project" close={() => {}} onImport={() => {}} />))
+  fireEvent.click(await screen.findByText('技能操作'))
+  expect(await screen.findByRole('heading', { name: '技能操作目录' })).toBeTruthy()
+  expect(await screen.findByText('技能清单')).toBeTruthy()
+  expect(screen.getByText('last_order')).toBeTruthy()
+})
+it('keeps a method choice controlled to one round and excludes it from independent first reading', async () => {
+  mock({ ...catalog, installed: { sources: local } })
+  const choice = { id: 'sources', title: '史料互证', version: '1.1', digest: 'sha256:123', role: '总管' }
+  const { rerender } = render(
+    wrap(<MethodPicker w="p" members={[]} value={choice} onChange={() => {}} />),
+  )
+  await screen.findByRole('option', { name: /史料互证/ })
+  expect((screen.getByLabelText('本次研究方法') as HTMLSelectElement).value).toBe('sources')
+  expect(screen.getByText(/不交给独立初读者/)).toBeTruthy()
+  rerender(wrap(<MethodPicker w="p" members={[]} value={null} onChange={() => {}} />))
+  expect((screen.getByLabelText('本次研究方法') as HTMLSelectElement).value).toBe('')
 })

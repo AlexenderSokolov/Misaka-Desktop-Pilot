@@ -103,17 +103,22 @@ def inspect(root, wid, rid, sid):
         }
 
 
+def _digest(cmd):
+    data = cmd.model_dump()
+    if "operation" in data and "focus" not in cmd.operation.model_fields_set:
+        data["operation"].pop("focus", None)
+    return store.request_digest(data)
+
+
 def _record(db, wid, cmd):
     db.execute(
         "INSERT INTO desk_receipts VALUES(?,?,?,?)",
-        (wid, "native-reading", cmd.requestId, store.request_digest(cmd.model_dump())),
+        (wid, "native-reading", cmd.requestId, _digest(cmd)),
     )
 
 
 def _seen(db, wid, cmd):
-    return store.check_receipt(
-        db, wid, "native-reading", cmd.requestId, store.request_digest(cmd.model_dump())
-    )
+    return store.check_receipt(db, wid, "native-reading", cmd.requestId, _digest(cmd))
 
 
 def create(root, wid, cmd):

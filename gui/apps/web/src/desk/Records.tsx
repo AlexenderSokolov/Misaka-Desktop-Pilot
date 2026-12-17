@@ -3,20 +3,25 @@ import { UsageLine } from '../GenerationControls'
 import { useState } from 'react'
 import { Check, Circle, LoaderCircle, MessageSquarePlus } from 'lucide-react'
 import { useCopy } from './Copies'
-import { grants, includesPage, pageList, type DeskActions, type DeskRun, type Receipt } from './service'
+import { grants, includesPage, type DeskActions, type DeskRun, type Receipt } from './service'
 
 type Props = {
   run: DeskRun
   read: (page: number, anchor?: undefined, source?: string) => void
 }
+const coordinatorRole = '总管'
 const receiptLabels = {
-  reserved: '已预留',
-  completed: '已完成',
-  unknown: '结果待核对',
-  unsent: '未发出，额度已释放',
-  invalid: '未通过核对',
+  reserved: () => tr('已预留'),
+  completed: () => tr('已完成'),
+  unknown: () => tr('结果待核对'),
+  unsent: () => tr('未发出，额度已释放'),
+  invalid: () => tr('未通过核对'),
 }
-const inquiryLabels = { queued: '等待投递', sent: '已投递', answered: '已回应' }
+const inquiryLabels = {
+  queued: () => tr('等待投递'),
+  sent: () => tr('已投递'),
+  answered: () => tr('已回应'),
+}
 
 // One member may re-enter the same kind of task for a targeted lookup.
 // A lost response consumes budget, but cannot advance the card.
@@ -58,9 +63,11 @@ export function Progress({ run }: { run: DeskRun }) {
   return (
     <section className="desk-progress" aria-label={tr('研究进度')}>
       <div className="desk-line">
-        <span>{run.practice ? '演示进度' : '研究进度'}</span>
+        <span>{run.practice ? tr('演示进度') : tr('研究进度')}</span>
         <span className="desk-caption">
-          {finished} / {stages.length} 步有完成回执
+          {tr('{finished} / {total} 步有完成回执')
+            .replace('{finished}', String(finished))
+            .replace('{total}', String(stages.length))}
         </span>
       </div>
       <ol className="desk-stages">
@@ -81,7 +88,7 @@ export function Progress({ run }: { run: DeskRun }) {
               {s.label}
               <small>
                 {s.by}
-                {s.status && s.status !== 'completed' && ' · ' + receiptLabels[s.status]}
+                {s.status && s.status !== 'completed' && ' · ' + receiptLabels[s.status]()}
               </small>
             </span>
           </li>
@@ -113,9 +120,16 @@ export function Inquiries({ run, actions, read }: Props & { actions: DeskActions
         ),
       ]
     : []
-  const by = who || (recipients.includes('总管') ? '总管' : recipients[0])
+  const by = who || (recipients.includes(coordinatorRole) ? coordinatorRole : recipients[0])
   const validPage = includesPage(ranges, Number(page))
   const valid = validPage && !!question.trim() && recipients.includes(by)
+  const allowedPages = ranges
+    .map(({ first, last }) =>
+      first === last
+        ? tr('第 {page} 页').replace('{page}', String(first))
+        : tr('第 {first}–{last} 页').replace('{first}', String(first)).replace('{last}', String(last)),
+    )
+    .join('、')
   async function queue() {
     if (!valid) return
     const next = await actions.send({
@@ -136,10 +150,10 @@ export function Inquiries({ run, actions, read }: Props & { actions: DeskActions
         <div className="desk-issue" key={item.id}>
           <div className="desk-line">
             <b>
-              {item.by} · {inquiryLabels[item.status]}
+              {item.by} · {inquiryLabels[item.status]()}
             </b>
             <button className="text-btn" onClick={() => read(item.page, undefined, item.sourceId)}>
-              查看第 {item.page} {tr('页')}
+              {tr('查看第 {page} 页').replace('{page}', String(item.page))}
             </button>
           </div>
           <p>{item.question}</p>
@@ -148,11 +162,11 @@ export function Inquiries({ run, actions, read }: Props & { actions: DeskActions
       ))}
       {(!!recipients.length || question) && items.length < 12 && (
         <details>
-          <summary>指名追问</summary>
+          <summary>{tr('指名追问')}</summary>
           <fieldset disabled={actions.busy}>
             <p className="desk-caption">
-              追问随这位成员下一步工作送达，不增加调用。独立初读不接收追问。
-              {run.status === 'planned' && '批准后才会发出。'}
+              {tr('追问随这位成员下一步工作送达，不增加调用。独立初读不接收追问。')}
+              {run.status === 'planned' && tr('批准后才会发出。')}
             </p>
             <div className="desk-line desk-target">
               <label>
@@ -160,7 +174,7 @@ export function Inquiries({ run, actions, read }: Props & { actions: DeskActions
                 <select aria-label={tr('收件成员')} value={by} onChange={(e) => setWho(e.target.value)}>
                   {!recipients.includes(by) && (
                     <option value={by} disabled>
-                      {by} · 已开始
+                      {by} · {tr('已开始')}
                     </option>
                   )}
                   {recipients.map((r) => (
@@ -172,7 +186,7 @@ export function Inquiries({ run, actions, read }: Props & { actions: DeskActions
               </label>
               <label>
                 {materials.length > 1 && (
-                  <select aria-label="追问材料" value={sid} onChange={(e) => pick(e.target.value)}>
+                  <select aria-label={tr('追问材料')} value={sid} onChange={(e) => pick(e.target.value)}>
                     {materials.map((g, i) => (
                       <option key={g.sourceId} value={g.sourceId}>
                         {i + 1} · {g.name}
@@ -180,7 +194,7 @@ export function Inquiries({ run, actions, read }: Props & { actions: DeskActions
                     ))}
                   </select>
                 )}
-                追问页码
+                {tr('追问页码')}
                 <input
                   type="number"
                   min={ranges[0]?.first}
@@ -192,29 +206,31 @@ export function Inquiries({ run, actions, read }: Props & { actions: DeskActions
               </label>
               {validPage && (
                 <button className="text-btn" onClick={() => read(Number(page), undefined, sid)}>
-                  查看原页
+                  {tr('查看原页')}
                 </button>
               )}
             </div>
-            {!validPage && <p className="desk-caution">限本次授权的{pageList(ranges)}。</p>}
+            {!validPage && (
+              <p className="desk-caution">{tr('限本次授权的{pages}。').replace('{pages}', allowedPages)}</p>
+            )}
             {!recipients.includes(by) && (
-              <p className="desk-caution">原定成员的工作已开始。请保留文字或改选其他成员。</p>
+              <p className="desk-caution">{tr('原定成员的工作已开始。请保留文字或改选其他成员。')}</p>
             )}
             <label className="desk-field">
-              追问内容
+              {tr('追问内容')}
               <textarea
                 maxLength={1000}
                 value={question}
                 rows={2}
-                placeholder="哪条反证会影响判断？请说明需要核查的地方。"
+                placeholder={tr('哪条反证会影响判断？请说明需要核查的地方。')}
                 onChange={(e) => setQuestion(e.target.value)}
               />
             </label>
             <div className="desk-line">
-              <span className="desk-caption">请勿填写私注或未授权的材料。每项研究最多 12 条。</span>
+              <span className="desk-caption">{tr('请勿填写私注或未授权的材料。每项研究最多 12 条。')}</span>
               <button className="secondary" disabled={!valid} onClick={queue}>
                 <MessageSquarePlus />
-                加入追问
+                {tr('加入追问')}
               </button>
             </div>
           </fieldset>
@@ -230,16 +246,18 @@ function ReceiptPages({ numbers, title, read }: { numbers?: number[]; title: str
   return (
     <div className="desk-record-pages">
       <span className="desk-caption">
-        {title} · {numbers.length} {tr('页')}
+        {tr('{title} · {count} 页').replace('{title}', title).replace('{count}', String(numbers.length))}
       </span>
       {(showAll ? numbers : numbers.slice(0, 10)).map((n) => (
         <button key={n} className="text-btn" onClick={() => read(n)}>
-          第 {n} {tr('页')}
+          {tr('第 {page} 页').replace('{page}', String(n))}
         </button>
       ))}
       {numbers.length > 10 && (
         <button className="text-btn" onClick={() => expand(!showAll)}>
-          {showAll ? '收起页码' : '展开其余 ' + (numbers.length - 10) + ' 页'}
+          {showAll
+            ? tr('收起页码')
+            : tr('展开其余 {count} 页').replace('{count}', String(numbers.length - 10))}
         </button>
       )}
     </div>
@@ -261,19 +279,26 @@ export function Coverage({ run, receipts }: { run: DeskRun; receipts: Receipt[] 
   const uncertain = receipts.filter((r) => r.status === 'unknown' || r.status === 'reserved')
   return (
     <div className="coverage-line">
-      <b>材料覆盖</b>　{tr('授权')} {total} 页 · 有回执的原文选段涉及 {pages.size} 页 · 稿件定位 {cited.size}{' '}
-      {tr('页')}
+      <b>{tr('材料覆盖')}</b>{' '}
+      {tr('授权 {total} 页 · 有回执的原文选段涉及 {covered} 页 · 稿件定位 {cited} 页')
+        .replace('{total}', String(total))
+        .replace('{covered}', String(pages.size))
+        .replace('{cited}', String(cited.size))}
       <div className="desk-caption">
-        目录与正文分开统计，选段可能省略页内内容。
-        {uncertain.length > 0 && '另有 ' + uncertain.length + ' 次请求待核，不计入确认页数。'}
-        {edition && '第 ' + edition.number + ' 版 · ' + (edition.pending ?? run.pending).length + ' 项待核。'}
+        {tr('目录与正文分开统计，选段可能省略页内内容。')}
+        {uncertain.length > 0 &&
+          tr('另有 {count} 次请求待核，不计入确认页数。').replace('{count}', String(uncertain.length))}
+        {edition &&
+          tr('第 {number} 版 · {count} 项待核。')
+            .replace('{number}', String(edition.number))
+            .replace('{count}', String((edition.pending ?? run.pending).length))}
       </div>
     </div>
   )
 }
 
 export function Records({ run, read }: Props) {
-  const label = (kind: string) => run.stages?.find((stage) => stage.kind === kind)?.label ?? '工作记录'
+  const label = (kind: string) => run.stages?.find((stage) => stage.kind === kind)?.label ?? tr('工作记录')
   const { labels, receipts, invalid } = progress(run)
   const billable = receipts.filter((r) => r.status !== 'unsent')
   const unsent = receipts.length - billable.length
@@ -285,15 +310,17 @@ export function Records({ run, read }: Props) {
       {!!receipts.length && (
         <details>
           <summary>
-            {run.practice ? '演示步骤' : '调用记录'} · {billable.length}
-            {unsent > 0 && ' · 另有 ' + unsent + ' 次未发出'}
+            {run.practice ? tr('演示步骤') : tr('调用记录')} · {billable.length}
+            {unsent > 0 && ' ' + tr('· 另有 {count} 次未发出').replace('{count}', String(unsent))}
           </summary>
           {!run.practice && !!billable.length && (
             <p className="desk-caption">
-              {counted.length ? '已报告 ' + total.toLocaleString() + ' tokens。' : ''}
+              {counted.length
+                ? tr('已报告 {tokens} tokens。').replace('{tokens}', total.toLocaleString())
+                : ''}
               {counted.length < billable.length &&
-                '还有 ' + (billable.length - counted.length) + ' 次用量未知。'}
-              费用以服务商账单为准。
+                tr('还有 {count} 次用量未知。').replace('{count}', String(billable.length - counted.length))}
+              {tr('费用以服务商账单为准。')}
             </p>
           )}
           {receipts.map((r) => (
@@ -301,7 +328,7 @@ export function Records({ run, read }: Props) {
               <p>
                 <b>
                   {labels.get(r.id) ?? label(r.kind)} ·{' '}
-                  {receiptLabels[invalid.has(r.id) ? 'invalid' : r.status]}
+                  {receiptLabels[invalid.has(r.id) ? 'invalid' : r.status]()}
                 </b>
                 　{r.by} · {r.model}
               </p>
@@ -310,27 +337,40 @@ export function Records({ run, read }: Props) {
                   {r.responseModel &&
                     /^[A-Za-z0-9_./:@+-]{1,150}$/.test(r.responseModel) &&
                     !/(?:sk-|api[_-]?key|bearer)/i.test(r.responseModel) && (
-                      <p className="desk-caption">服务方回报模型 · {r.responseModel}</p>
+                      <p className="desk-caption">
+                        {tr('服务方回报模型 · {model}').replace('{model}', r.responseModel)}
+                      </p>
                     )}
                   {r.contextUsage && <UsageLine value={r.contextUsage} />}
                   {!!r.pageCoverage?.length && (
                     <details className="model-usage">
                       <summary>
-                        原文选段 · {r.pageCoverage.filter((p) => p.ranges?.length > 1).length} 页有省略
+                        {tr('原文选段 · {count} 页有省略').replace(
+                          '{count}',
+                          String(r.pageCoverage.filter((p) => p.ranges?.length > 1).length),
+                        )}
                       </summary>
                       <p>
-                        原文约{' '}
-                        {r.pageCoverage
-                          .reduce((sum, p) => sum + p.ranges.reduce((n, [a, b]) => n + b - a, 0), 0)
-                          .toLocaleString()}{' '}
-                        字符
+                        {tr('原文约 {count} 字符').replace(
+                          '{count}',
+                          r.pageCoverage
+                            .reduce((sum, p) => sum + p.ranges.reduce((n, [a, b]) => n + b - a, 0), 0)
+                            .toLocaleString(),
+                        )}
                         {r.inputChars != null &&
-                          ' · 含问题、方法与任务说明共 ' + r.inputChars.toLocaleString() + ' 字符'}
+                          ' · ' +
+                            tr('含问题、方法与任务说明共 {count} 字符').replace(
+                              '{count}',
+                              r.inputChars.toLocaleString(),
+                            )}
                       </p>
                       {r.pageCoverage.map((p) => (
                         <p key={p.sourceNumber + ':' + p.page}>
-                          {tr('材料')} {p.sourceNumber} · 第 {p.page} {tr('页')}　
-                          {p.ranges.map(([a, b]) => a + 1 + '–' + b).join('、')} 字 / 全页 {p.length} 字
+                          {tr('材料 {number} · 第 {page} 页 {ranges} 字 / 全页 {length} 字')
+                            .replace('{number}', String(p.sourceNumber))
+                            .replace('{page}', String(p.page))
+                            .replace('{ranges}', p.ranges.map(([a, b]) => a + 1 + '–' + b).join('、'))
+                            .replace('{length}', String(p.length))}
                         </p>
                       ))}
                     </details>
@@ -345,14 +385,16 @@ export function Records({ run, read }: Props) {
                       <div key={g.sourceId}>
                         {(
                           [
-                            ['目录', r.directoryLocations],
-                            ['选取', r.selectedLocations],
-                            ['原文', r.locations],
+                            { key: 'directory', title: () => tr('目录'), locations: r.directoryLocations },
+                            { key: 'selected', title: () => tr('选取'), locations: r.selectedLocations },
+                            { key: 'source', title: () => tr('原文'), locations: r.locations },
                           ] as const
-                        ).map(([title, locations]) => (
+                        ).map(({ key, title, locations }) => (
                           <ReceiptPages
-                            key={title}
-                            title={'材料 ' + (i + 1) + ' · ' + title}
+                            key={key}
+                            title={tr('材料 {number} · {section}')
+                              .replace('{number}', String(i + 1))
+                              .replace('{section}', title())}
                             numbers={locations?.filter((x) => x.sourceId === g.sourceId).map((x) => x.page)}
                             read={(n) => read(n, undefined, g.sourceId)}
                           />
@@ -363,7 +405,7 @@ export function Records({ run, read }: Props) {
                     <>
                       {!!r.firstPages?.length && (
                         <p className="desk-caption">
-                          首次选入第 {r.firstPages.join('、')} {tr('页')}
+                          {tr('首次选入第 {pages} 页').replace('{pages}', r.firstPages.join('、'))}
                         </p>
                       )}
                       <ReceiptPages title={tr('目录')} numbers={r.directoryPages} read={read} />
@@ -377,16 +419,23 @@ export function Records({ run, read }: Props) {
                 <>
                   {r.status !== 'unsent' && (
                     <p className="desk-caption">
-                      {r.inputChars != null && '输入 ' + r.inputChars + ' 字符 · '}
-                      {r.tokens != null ? '服务商报告 ' + r.tokens + ' tokens' : 'Token 用量未知'}
-                      {r.truncated && ' · 输出被截断'}
+                      {r.inputChars != null &&
+                        tr('输入 {count} 字符 ·').replace('{count}', String(r.inputChars)) + ' '}
+                      {r.tokens != null
+                        ? tr('服务商报告 {count} tokens').replace('{count}', String(r.tokens))
+                        : tr('Token 用量未知')}
+                      {r.truncated && ' ' + tr('· 输出被截断')}
                     </p>
                   )}
-                  {r.requestId && <small className="desk-caption">请求编号　{r.requestId}</small>}
+                  {r.requestId && (
+                    <small className="desk-caption">{tr('请求编号 {id}').replace('{id}', r.requestId)}</small>
+                  )}
                   {r.taskId && (
                     <p className="desk-caption">
-                      {tr('任务')} {r.sequence}　{r.taskId}
-                      {r.nodeId && ' · 节点 ' + r.nodeId}
+                      {tr('任务 {sequence} {id}')
+                        .replace('{sequence}', String(r.sequence))
+                        .replace('{id}', r.taskId)}
+                      {r.nodeId && ' ' + tr('· 节点 {node}').replace('{node}', r.nodeId)}
                     </p>
                   )}
                 </>
@@ -397,7 +446,7 @@ export function Records({ run, read }: Props) {
       )}
       {!!run.findings.length && (
         <details>
-          <summary>成员记录 · {run.findings.length}</summary>
+          <summary>{tr('成员记录 · {count}').replace('{count}', String(run.findings.length))}</summary>
           {run.findings.map((item, i) => (
             <div className="desk-issue" key={i}>
               <b>

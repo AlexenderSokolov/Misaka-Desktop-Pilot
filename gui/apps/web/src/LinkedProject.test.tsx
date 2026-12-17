@@ -89,3 +89,69 @@ it('shows where to configure a model for CLI questions while keeping history ava
   rerender(<LinkedProject workspaceId="project" modelReady close={vi.fn()} />)
   expect(screen.queryByText(/接入并验证模型/)).toBeNull()
 })
+
+it.each([
+  ['zh-CN', '选择已有 CLI 项目'],
+  ['en', 'Choose an existing CLI project'],
+  ['ja', '既存の CLI プロジェクトを選択'],
+] as const)('renders the CLI project connection action in %s', async (language, choose) => {
+  chooseLanguage(language)
+  window.misakaDesktop = { chooseDirectory: vi.fn() } as unknown as Window['misakaDesktop']
+  render(<LinkedProject workspaceId="project" close={vi.fn()} />)
+  expect(await screen.findByRole('button', { name: choose })).toBeTruthy()
+})
+
+it('switches CLI project authorization copy when the language changes', async () => {
+  chooseLanguage('en')
+  window.misakaDesktop = {
+    chooseDirectory: vi.fn().mockResolvedValue('CLI'),
+  } as unknown as Window['misakaDesktop']
+  vi.spyOn(api, 'post').mockResolvedValue({
+    grant: 'check',
+    folder: 'CLI',
+    version: '1',
+    fingerprint: 'abc',
+    history: {
+      format: 'current',
+      schema: 1,
+      active: 0,
+      records: [{ id: 'old', status: 'done', question: 'Earlier study' }],
+    },
+  })
+  render(<LinkedProject workspaceId="project" close={vi.fn()} />)
+  fireEvent.click(await screen.findByRole('button', { name: 'Choose an existing CLI project' }))
+  expect(
+    await screen.findByText(
+      'View the latest 100 CLI titles, status, evidence counts and usage in this directory. Read only.',
+    ),
+  ).toBeTruthy()
+  expect(
+    screen.getByRole('heading', { name: 'Allow CLI to view, pause and resume these studies' }),
+  ).toBeTruthy()
+
+  chooseLanguage('ja')
+  await waitFor(() =>
+    expect(
+      screen.getByText('このフォルダの直近 100 件の題名、状態、証拠数、使用量を読み取り専用で表示。'),
+    ).toBeTruthy(),
+  )
+  expect(screen.getByRole('heading', { name: '表示・一時停止・再開を許可する研究' })).toBeTruthy()
+})
+
+it.each([
+  ['zh-CN', '原目录或数据已变动，请重新连接。', '待批准'],
+  ['en', 'Original folder or data changed. Reconnect.', 'Awaiting approval'],
+  ['ja', '元のフォルダまたはデータが変更されました。再接続してください。', '承認待ち'],
+] as const)('renders CLI recovery guidance and status in %s', async (language, recovery, status) => {
+  chooseLanguage(language)
+  window.misakaDesktop = { chooseDirectory: vi.fn() } as unknown as Window['misakaDesktop']
+  vi.spyOn(api, 'get').mockResolvedValue({
+    ...snapshot,
+    runs: [{ ...snapshot.runs[0], status: 'planned' }],
+    link: { id: 'linked', directory: 'CLI', runIds: ['run'], history: false },
+    unavailable: true,
+  })
+  render(<LinkedProject workspaceId="project" close={vi.fn()} />)
+  expect(await screen.findByText(recovery)).toBeTruthy()
+  expect(screen.getByText(new RegExp(status))).toBeTruthy()
+})

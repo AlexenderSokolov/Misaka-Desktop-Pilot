@@ -66,3 +66,24 @@ it('edits a local preset without touching roles', async () => {
   })
   expect(apply).not.toHaveBeenCalled()
 })
+
+it.each([
+  ['zh-CN', '多模型组合（MoA）', '切换组合', '汇总模型 → 总管', '顾问 1', '保存本机组合', '填入项目分工草稿'],
+  ['en', 'Model presets (MoA)', 'Choose preset', 'Aggregator → Coordinator', 'Advisor 1', 'Save preset', 'Fill project role draft'],
+  ['ja', '複数モデルの組み合わせ（MoA）', '組み合わせの選択', '集約モデル → 調査責任者', '助言者 1', '組み合わせを保存', '担当の下書きに反映'],
+] as const)(
+  'renders model preset controls in %s without changing model identifiers',
+  async (language, heading, preset, aggregator, advisor, save, fill) => {
+    chooseLanguage(language)
+    render(<ModelPresets setup={setup} workspaceId="w" apply={vi.fn()} />)
+    fireEvent.click(screen.getByText(heading))
+    expect(await screen.findByLabelText(aggregator)).toBeTruthy()
+    expect(screen.getByLabelText(advisor)).toBeTruthy()
+    expect(screen.getByRole('combobox', { name: preset })).toBeTruthy()
+    expect(screen.getByRole('button', { name: save })).toBeTruthy()
+    expect(screen.getByRole('button', { name: fill })).toBeTruthy()
+    expect(screen.getByDisplayValue('p/a')).toBeTruthy()
+    expect(screen.getByDisplayValue('p/b')).toBeTruthy()
+    expect(screen.getByDisplayValue('p/c')).toBeTruthy()
+  },
+)

@@ -1,6 +1,7 @@
 // Adapted styles and clipboard import, community source in docs/provenance.md
 import React, { useEffect, useRef, useState } from 'react'
 import { Check, Copy, Code2 } from 'lucide-react'
+import { tr, useLocale } from '../locale'
 import { clipboardErrorMessage, copyTextToClipboard } from './clipboard'
 
 interface CodeBlockProps {
@@ -9,6 +10,7 @@ interface CodeBlockProps {
 }
 
 export const CodeBlock: React.FC<CodeBlockProps> = ({ language, code }) => {
+  useLocale()
   const [copied, setCopied] = useState(false)
   const [copying, setCopying] = useState(false)
   const [copyError, setCopyError] = useState<string | null>(null)
@@ -37,7 +39,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ language, code }) => {
         timerRef.current = null
       }, 2000)
     } catch (error) {
-      setCopyError(`复制失败：${clipboardErrorMessage(error)}`)
+      setCopyError(tr('复制失败：{message}').replace('{message}', clipboardErrorMessage(error)))
     } finally {
       copyingRef.current = false
       setCopying(false)
@@ -51,18 +53,22 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({ language, code }) => {
           <Code2 size={15} />
           <span>{language || 'text'}</span>
         </div>
-        <button onClick={handleCopy} disabled={copying} title={copying ? '正在复制代码' : '复制全部代码'}>
+        <button
+          onClick={handleCopy}
+          disabled={copying}
+          title={copying ? tr('正在复制代码') : tr('复制全部代码')}
+        >
           {copying ? (
-            <span role="status">复制中…</span>
+            <span role="status">{tr('复制中…')}</span>
           ) : copied ? (
             <>
               <Check size={14} />
-              <span role="status">已复制</span>
+              <span role="status">{tr('已复制')}</span>
             </>
           ) : (
             <>
               <Copy size={14} />
-              <span>复制</span>
+              <span>{tr('复制')}</span>
             </>
           )}
         </button>

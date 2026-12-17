@@ -17,7 +17,7 @@ from starlette.routing import Route
 
 from misaka.core import setup_actions
 from misaka.core.platform import processes
-from misaka.core.research import runs
+from misaka.core.research import modes, runs
 from misaka.core.research.actions import ResearchSpec, start_research
 from misaka.core.research.review import digest
 from misaka.core.research.scope import effective_call_cap
@@ -52,6 +52,8 @@ class Launch(BaseModel):
     workspaceId: Identifier
     question: str = Field(min_length=2, max_length=8000)
     sourceIds: list[Identifier] = Field(default_factory=list, max_length=12)
+    mode: Literal["standard", "deep"] = "deep"
+    outputLanguage: Literal["zh-CN", "en", "ja"] | None = None
     maxNodes: int = Field(default=6, ge=1, le=30)
     maxDepth: int = Field(default=1, ge=1, le=5)
     parallel: int = Field(default=1, ge=1, le=4)
@@ -60,6 +62,37 @@ class Launch(BaseModel):
     maxCalls: int | None = Field(default=None, gt=0, le=2**63 - 1)
     expectedModels: ConfirmedModels | None = None
     previewDigest: str | None = Field(default=None, pattern='^[0-9a-f]{64}$')
+
+
+_GRAPH_CONTROLS = {
+    "maxDepth": "max_depth",
+    "maxNodes": "max_nodes",
+    "parallel": "parallel",
+    "sisterParallel": "sister_parallel",
+}
+
+
+def _limits(data):
+    """Resolve the same mode contract as the CLI, preserving legacy deep defaults."""
+    raw = {"mode": data.mode, "plan_approval": True}
+    if data.mode == "deep":
+        raw.update({key: getattr(data, name) for name, key in _GRAPH_CONTROLS.items()})
+    else:
+        # The typed graph card carries deep defaults even when standard is
+        # selected. They do not expand standard mode; explicit larger controls
+        # are refused rather than silently discarded.
+        defaults = {"maxDepth": 1, "maxNodes": 6, "parallel": 1, "sisterParallel": 2}
+        ceilings = {"maxDepth": 1, "maxNodes": 1, "parallel": 1, "sisterParallel": 3}
+        for name, ceiling in ceilings.items():
+            value = getattr(data, name)
+            if value != defaults[name] and value > ceiling:
+                raise HTTPException(400, "标准研究不能扩大节点、深度或并行范围，请改用深度研究。")
+    if data.outputLanguage:
+        raw["output_language"] = data.outputLanguage
+    try:
+        return modes.for_start(raw, {})
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from None
 
 
 class Target(BaseModel):
@@ -101,8 +134,14 @@ async def executable_models(wid, expected=None):
     return native
 
 
+def _digest_exclusions(data):
+    """New optional fields must not change the digest of an old request packet."""
+    return {name for name in ("mode", "outputLanguage") if name not in data.model_fields_set}
+
+
 def preview_digest(data, models, excerpt, cap):
-    return digest([data.model_dump(exclude={"previewDigest", "expectedModels"}), models, excerpt, cap])
+    return digest([data.model_dump(exclude={"previewDigest", "expectedModels"} | _digest_exclusions(data)),
+                   models, excerpt, cap])
 
 
 async def preview(request):
@@ -110,6 +149,7 @@ async def preview(request):
     state = request.app.state
     workspaces.workspace_path(state.root, data.workspaceId)
     cap = effective_call_cap(data.maxCalls)
+    limits = _limits(data)
     if not cap or not data.sourceIds or len(set(data.sourceIds)) != len(data.sourceIds):
         raise HTTPException(409, "请选择不重复的材料并确认调用上限。")
     preferences.enforce_research(data.workspaceId, {"limit": cap})
@@ -117,7 +157,7 @@ async def preview(request):
     excerpt = await asyncio.to_thread(workspaces.context_for, state.root, data.workspaceId,
                                       data.sourceIds, data.question)
     return JSONResponse({"models": models, "excerpt": excerpt, "maxCalls": cap,
-                         "digest": preview_digest(data, models, excerpt, cap)})
+                         "limits": limits, "digest": preview_digest(data, models, excerpt, cap)})
 
 
 class Research:
@@ -172,7 +212,7 @@ class Research:
 
     async def create(self, data, client):
         # An old creation receipt must still replay without authorizing a new run.
-        excluded = set()
+        excluded = _digest_exclusions(data)
         if data.maxCalls is None:
             excluded.add("maxCalls")
         if data.previewDigest is None:
@@ -189,6 +229,7 @@ class Research:
         if cap is None:
             raise HTTPException(409, "请在配套新版设置本次调用上限。")
         preferences.enforce_research(data.workspaceId, {"limit": cap})
+        limits = _limits(data)
         if len(data.sourceIds) != len(set(data.sourceIds)):
             raise HTTPException(400, "每份材料只能选择一次。")
         models = await executable_models(data.workspaceId, data.expectedModels.model_dump() if data.expectedModels else None)
@@ -201,8 +242,7 @@ class Research:
                                          data.sourceIds, data.question, excerpt=excerpt)
         spec = ResearchSpec(
             self.con, folder, data.question,
-            {"mode": "deep", "max_depth": data.maxDepth, "max_nodes": data.maxNodes, "parallel": data.parallel,
-             "sister_parallel": data.sisterParallel, "plan_approval": True},
+            limits,
         )
 
         def register(run):

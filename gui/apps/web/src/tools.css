@@ -134,3 +134,80 @@
   color: var(--accent-soft);
   margin-top: 8px;
 }
+.mcp-account-panel {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+  min-width: 0;
+}
+.mcp-provider-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.mcp-provider-grid article {
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-1);
+}
+.mcp-provider-grid b,
+.mcp-provider-grid small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.mcp-provider-grid small {
+  color: var(--muted);
+  margin-top: 3px;
+}
+.mcp-account-panel details {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+.mcp-account-panel summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.mcp-account-panel label {
+  display: grid;
+  gap: 6px;
+  margin: 9px 0;
+}
+.mcp-account-panel .market-list article {
+  display: grid;
+  gap: 5px;
+  padding: 9px 0;
+}
+.mcp-account-row {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-1);
+}
+.mcp-account-row > div:first-child {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.mcp-account-row small {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.mcp-role-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+.mcp-role-controls label {
+  margin: 0;
+  min-width: 120px;
+}
+@media (max-width: 570px) {
+  .mcp-provider-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

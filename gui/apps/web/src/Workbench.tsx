@@ -82,7 +82,7 @@ function excerpt(text: string, query: string) {
 }
 export function ProjectSearch(p: SearchProps) {
   const [search, setSearch] = useState('')
-  const [scope, setScope] = useState<'项目' | '草稿' | '已归档'>('项目')
+  const [scope, setScope] = useState<'project' | 'draft' | 'archived'>('project')
   const q = search.trim().toLocaleLowerCase()
   const match = (name: string) => name.toLocaleLowerCase().includes(q)
   const local = useMemo(
@@ -95,9 +95,9 @@ export function ProjectSearch(p: SearchProps) {
     [p.w, p.sessions],
   )
   const homeDraft = getState('draft:' + (p.w || 'new') + ':home:')
-  const project = scope === '项目'
+  const project = scope === 'project'
   const items = []
-  if (scope !== '已归档' && homeDraft && match(homeDraft))
+  if (scope !== 'archived' && homeDraft && match(homeDraft))
     items.push(
       <button className="result" key="home" onClick={p.openHome}>
         <NotebookPen />
@@ -109,7 +109,7 @@ export function ProjectSearch(p: SearchProps) {
     )
   for (const s of local) {
     const archived = p.archive.has(s.id)
-    if (scope === '草稿' ? !(s.draft || s.next) : archived !== (scope === '已归档')) continue
+    if (scope === 'draft' ? !(s.draft || s.next) : archived !== (scope === 'archived')) continue
     const draft = [s.draft, s.next].find((t) => !!t && match(t))
     if (!match(s.title) && !draft) continue
     items.push(
@@ -120,15 +120,19 @@ export function ProjectSearch(p: SearchProps) {
             {s.title}
             {draft && (
               <small>
-                {draft === s.next ? '待发' : '草稿'} · {excerpt(draft, q)}
+                {draft === s.next ? tr('待发') : tr('草稿')} · {excerpt(draft, q)}
               </small>
             )}
           </span>
         </button>
         <button
           className="icon"
-          title={archived ? '恢复到最近对话' : '在本机归档'}
-          aria-label={(archived ? '恢复对话 ' : '归档对话 ') + s.title}
+          title={archived ? tr('恢复到最近对话') : tr('在本机归档')}
+          aria-label={
+            archived
+              ? tr('恢复对话 {title}').replace('{title}', s.title)
+              : tr('归档对话 {title}').replace('{title}', s.title)
+          }
           onClick={() => p.changeArchive(s.id)}
         >
           {archived ? <ArchiveRestore /> : <Archive />}
@@ -145,7 +149,7 @@ export function ProjectSearch(p: SearchProps) {
               <MessageCircle />
               <span>
                 {excerpt(m.text, q)}
-                <small>当前对话 · 第 {i + 1} 条</small>
+                <small>{tr('当前对话 · 第 {index} 条').replace('{index}', String(i + 1))}</small>
               </span>
             </button>,
           )
@@ -160,7 +164,9 @@ export function ProjectSearch(p: SearchProps) {
               <span>
                 {excerpt(text, q)}
                 <small>
-                  私人批注 · {p.docs.find((d) => d.id === note.sourceId)?.name} · 第 {note.page} {tr('页')}
+                  {tr('私人批注 · {name} · 第 {page} 页')
+                    .replace('{name}', p.docs.find((d) => d.id === note.sourceId)?.name ?? '')
+                    .replace('{page}', String(note.page))}
                 </small>
               </span>
             </button>,
@@ -177,7 +183,7 @@ export function ProjectSearch(p: SearchProps) {
                 <small>{excerpt(s.versions.findLast((v) => match(v.body))?.body ?? '', q)}</small>
               )}
             </span>
-            <small>{statuses[s.status]}</small>
+            <small>{tr(statuses[s.status])}</small>
           </button>,
         )
     for (const s of p.studies)
@@ -218,16 +224,22 @@ export function ProjectSearch(p: SearchProps) {
         <input
           type="search"
           aria-label={tr('搜索内容')}
-          placeholder="当前对话正文、标题、草稿、材料与研究"
+          placeholder={tr('当前对话正文、标题、草稿、材料与研究')}
           autoFocus
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
       </div>
       <div className="search-controls" role="group" aria-label={tr('搜索范围')}>
-        {(['项目', '草稿', '已归档'] as const).map((name) => (
-          <button key={name} aria-pressed={scope === name} onClick={() => setScope(name)}>
-            {name}
+        {(
+          [
+            ['project', tr('项目')],
+            ['draft', tr('草稿')],
+            ['archived', tr('已归档')],
+          ] as const
+        ).map(([value, label]) => (
+          <button key={value} aria-pressed={scope === value} onClick={() => setScope(value)}>
+            {label}
           </button>
         ))}
       </div>
@@ -236,24 +248,52 @@ export function ProjectSearch(p: SearchProps) {
           items
         ) : (
           <p className="hint">
-            {q ? '没有匹配结果。' : scope === '已归档' ? '还没有归档的对话。' : '没有待处理的草稿。'}
+            {q
+              ? tr('没有匹配结果。')
+              : scope === 'archived'
+                ? tr('还没有归档的对话。')
+                : tr('没有待处理的草稿。')}
           </p>
         )}
       </div>
-      <p className="hint">归档只隐藏本机列表中的对话，仍可恢复。草稿不会发送给模型。</p>
+      <p className="hint">{tr('归档只隐藏本机列表中的对话，仍可恢复。草稿不会发送给模型。')}</p>
     </Dialog>
   )
 }
 
 const methods = [
-  ['快速了解', '请用几句话概括材料回答的问题、主要结论和适用范围。标出关键页码。'],
-  ['梳理论证', '请列出论点、证据和推理步骤，指出缺少依据的环节。'],
-  ['对照', '请对照不同出处，分别列出相同与相异的说法、各自口径和页码。'],
-  ['重读', '请回到相关原文，核对上下文、附注和可能改变结论的反例。'],
-  ['追问前提', '这项判断依赖哪些前提？请区分原文明确说明和需要另行证明的部分。'],
-  ['换角度', '请从材料未充分记录的群体出发，提出另一种可检验的解释。'],
-  ['换理论', '请换一种理论解释同一现象，说明哪条新证据能区分两种解释。'],
-  ['继续提问', '根据尚未核实的部分，提出一个最值得追查的问题，说明从哪一页开始。'],
+  {
+    name: () => tr('快速了解'),
+    prompt: () => tr('请用几句话概括材料回答的问题、主要结论和适用范围。标出关键页码。'),
+  },
+  {
+    name: () => tr('梳理论证'),
+    prompt: () => tr('请列出论点、证据和推理步骤，指出缺少依据的环节。'),
+  },
+  {
+    name: () => tr('对照'),
+    prompt: () => tr('请对照不同出处，分别列出相同与相异的说法、各自口径和页码。'),
+  },
+  {
+    name: () => tr('重读'),
+    prompt: () => tr('请回到相关原文，核对上下文、附注和可能改变结论的反例。'),
+  },
+  {
+    name: () => tr('追问前提'),
+    prompt: () => tr('这项判断依赖哪些前提？请区分原文明确说明和需要另行证明的部分。'),
+  },
+  {
+    name: () => tr('换角度'),
+    prompt: () => tr('请从材料未充分记录的群体出发，提出另一种可检验的解释。'),
+  },
+  {
+    name: () => tr('换理论'),
+    prompt: () => tr('请换一种理论解释同一现象，说明哪条新证据能区分两种解释。'),
+  },
+  {
+    name: () => tr('继续提问'),
+    prompt: () => tr('根据尚未核实的部分，提出一个最值得追查的问题，说明从哪一页开始。'),
+  },
 ]
 export function Methods({
   close,
@@ -275,16 +315,18 @@ export function Methods({
   return (
     <Dialog title={tr('方法与工具')} close={close} wide>
       <p className="explain">
-        选择一种读法，把提问追加到草稿。你可以继续修改，确认后再发送。
+        {tr('选择一种读法，把提问追加到草稿。你可以继续修改，确认后再发送。')}
         {mode === 'extract' &&
-          (canPlan ? '将切换到新建研究，先核对材料和计划。' : '当前为本地检索，分析原文请切换到对话。')}
+          (canPlan
+            ? tr('将切换到新建研究，先核对材料和计划。')
+            : tr('当前为本地检索，分析原文请切换到对话。'))}
       </p>
       <div className="doclist method-list">
-        {methods.map(([name, prompt]) => (
-          <button key={name} className="result" aria-label={name} onClick={() => append(prompt)}>
+        {methods.map(({ name, prompt }) => (
+          <button key={name()} className="result" aria-label={name()} onClick={() => append(prompt())}>
             <span>
-              {name}
-              <small>{prompt}</small>
+              {name()}
+              <small>{prompt()}</small>
             </span>
             <ArrowUpRight />
           </button>
@@ -294,7 +336,7 @@ export function Methods({
         <details className="recent-prompts">
           <summary>
             <History size={15} />
-            用过的问题 · 当前对话
+            {tr('用过的问题 · 当前对话')}
           </summary>
           {previous.map((m, i) => (
             <button className="result" key={i} onClick={() => append(m.text)}>
@@ -327,13 +369,15 @@ export function BranchDialog({
   const canInclude = !!sources.length && sources.length === message.sourceIds?.length
   return (
     <Dialog
-      title="从消息另开对话"
+      title={tr('从消息另开对话')}
       close={() => {
         if (!busy) close()
       }}
       wide
     >
-      <p className="explain">只把下方文字带到新对话。原对话、研究任务和预算保持不变。创建后仍需手动发送。</p>
+      <p className="explain">
+        {tr('只把下方文字带到新对话。原对话、研究任务和预算保持不变。创建后仍需手动发送。')}
+      </p>
       <label className="branch-text">
         {tr('分支草稿')}
         <textarea
@@ -344,13 +388,13 @@ export function BranchDialog({
           onChange={(e) => setDraft(e.target.value)}
         />
       </label>
-      {draft.length > 32000 && <Alert text="请先把草稿缩短到 32000 字符以内。" />}
-      {credentialInDraft(draft) && <Alert text="草稿里可能有密钥。请移除后再继续。" />}
-      {error && <Alert text={error + ' 请先检查最近对话，以免重复创建。'} />}
+      {draft.length > 32000 && <Alert text={tr('请先把草稿缩短到 32000 字符以内。')} />}
+      {credentialInDraft(draft) && <Alert text={tr('草稿里可能有密钥。请移除后再继续。')} />}
+      {error && <Alert text={tr('{error} 请先检查最近对话，以免重复创建。').replace('{error}', error)} />}
       {canInclude && (
         <label className="branch-sources">
           <input type="checkbox" checked={include} onChange={(e) => setInclude(e.target.checked)} />
-          同时选中本条材料 · {sources.map((s) => s.name).join('、')}
+          {tr('同时选中本条材料 · {materials}').replace('{materials}', sources.map((s) => s.name).join('、'))}
         </label>
       )}
       <div className="foot">
@@ -378,6 +422,7 @@ export function ConversationInfo({
   selection,
   project,
   mode,
+  onLcm,
   close,
 }: {
   setup: Setup
@@ -385,6 +430,7 @@ export function ConversationInfo({
   selection: Material[]
   project: string
   mode: Mode
+  onLcm?: () => void
   close: () => void
 }) {
   const replies = session.messages.filter((m) => m.role === 'assistant')
@@ -403,40 +449,52 @@ export function ConversationInfo({
         <dd>{project}</dd>
         <dt>{tr('默认模型')}</dt>
         <dd>
-          {setup.configured ? setup.provider + '/' + setup.model : '未配置'}
+          {setup.configured ? setup.provider + '/' + setup.model : tr('未配置')}
           {setup.configured && provider?.baseUrl && <small>{provider.baseUrl}</small>}
         </dd>
         <dt>{tr('可见消息')}</dt>
         <dd>
-          {session.messages.length} 条 · 本地检索 {local} 次
+          {tr('{messages} 条 · 本地检索 {local} 次')
+            .replace('{messages}', String(session.messages.length))
+            .replace('{local}', String(local))}
         </dd>
-        <dt>回答中的引文</dt>
-        <dd>
-          涉及 {citations.size} {tr('页')}
-        </dd>
-        <dt>输入框已选</dt>
-        <dd>{selection.length ? selection.map((s) => s.name).join('、') : '未选材料'}</dd>
+        <dt>{tr('回答中的引文')}</dt>
+        <dd>{tr('涉及 {count} 页').replace('{count}', String(citations.size))}</dd>
+        <dt>{tr('输入框已选')}</dt>
+        <dd>{selection.length ? selection.map((s) => s.name).join('、') : tr('未选材料')}</dd>
         <dt>{tr('当前状态')}</dt>
         <dd>
           {session.stopping
-            ? '正在停止'
-            : { idle: '空闲', working: '正在回答', paused: '暂停中', error: '需要核对' }[session.state]}
+            ? tr('正在停止')
+            : {
+                idle: () => tr('空闲'),
+                working: () => tr('正在回答'),
+                paused: () => tr('暂停中'),
+                error: () => tr('需要核对'),
+              }[session.state]()}
         </dd>
       </dl>
       {receipts.length > 0 && (
         <section className="conversation-receipts">
-          <h3>请求与上下文 · {receipts.length} 条</h3>
+          <h3>{tr('请求与上下文 · {count} 条').replace('{count}', String(receipts.length))}</h3>
           {receipts.map((value, i) => (
             <UsageLine key={i} value={value} />
           ))}
         </section>
       )}
+      {onLcm && (
+        <div className="prefs-actions">
+          <button className="secondary" onClick={onLcm}>
+            {tr('查看完整 LCM 用量与 trace')}
+          </button>
+        </div>
+      )}
       <p className="explain">
-        上方消息和引用只统计可见记录。每次发出的内容以请求记录为准，估算量与服务商实报分开显示。
+        {tr('上方消息和引用只统计可见记录。每次发出的内容以请求记录为准，估算量与服务商实报分开显示。')}
       </p>
       <p className="hint">
-        {mode === 'extract' ? '本地检索不调用模型。' : ''}
-        未取得可靠计价时费用未知。正式研究的调用次数和上限可在对应研究中查看。
+        {mode === 'extract' && tr('本地检索不调用模型。') + ' '}
+        {tr('未取得可靠计价时费用未知。正式研究的调用次数和上限可在对应研究中查看。')}
       </p>
     </Dialog>
   )

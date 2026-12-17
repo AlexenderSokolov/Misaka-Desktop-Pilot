@@ -1,5 +1,5 @@
 import { useCommandMenu, type Commands } from './CommandMenu'
-import { tr } from './locale'
+import { tr, useLocale } from './locale'
 import { useRef, useState, useEffect } from 'react'
 import {
   ArrowUp,
@@ -27,9 +27,9 @@ export const isSend = (key: string, composing: boolean, shift: boolean, keyCode:
   keyCode !== 229 &&
   (modified || document.documentElement.dataset.sendKey !== 'modified')
 export const modes = {
-  extract: { title: '本地检索', icon: ScanSearch, info: '查找原文，无需模型' },
-  input: { title: '对话', icon: MessagesSquare, info: '结合材料提问和写作' },
-  research: { title: '新建研究', icon: Network, info: '选择范围与用量，先看计划' },
+  extract: { title: () => tr('本地检索'), icon: ScanSearch, info: () => tr('查找原文，无需模型') },
+  input: { title: () => tr('对话'), icon: MessagesSquare, info: () => tr('结合材料提问和写作') },
+  research: { title: () => tr('新建研究'), icon: Network, info: () => tr('选择范围与用量，先看计划') },
 }
 type Props = {
   commands?: Commands
@@ -52,6 +52,7 @@ type Props = {
   onFilePaste?: (files: File[]) => void
 }
 export function Composer(p: Props) {
+  useLocale()
   const { mode, docs, text } = p
   const browsing = useRef<{ index: number; draft: string; current: string } | undefined>(undefined)
   const area = useRef<HTMLTextAreaElement>(null),
@@ -95,7 +96,10 @@ export function Composer(p: Props) {
             <span className="file-chip" key={d.id}>
               <FileText size={14} />
               <span>{d.name}</span>
-              <button aria-label={'取消选择 ' + d.name} onClick={() => p.onRemove(d.id)}>
+              <button
+                aria-label={tr('取消选择 {name}').replace('{name}', d.name)}
+                onClick={() => p.onRemove(d.id)}
+              >
                 <X size={13} />
               </button>
             </span>
@@ -246,7 +250,7 @@ export function Composer(p: Props) {
             onClick={() => setMenu(menu === 'mode' ? null : 'mode')}
           >
             <Icon size={16} />
-            {tr(modes[mode].title)}
+            {modes[mode].title()}
             <ChevronDown size={13} />
           </button>
           {menu === 'mode' && (
@@ -256,7 +260,7 @@ export function Composer(p: Props) {
                 return (
                   <button
                     key={m}
-                    aria-label={tr(modes[m].title)}
+                    aria-label={modes[m].title()}
                     aria-pressed={m === mode}
                     onClick={() => {
                       setMenu(null)
@@ -266,8 +270,8 @@ export function Composer(p: Props) {
                   >
                     <I />
                     <span>
-                      {tr(modes[m].title)}
-                      <small>{tr(modes[m].info)}</small>
+                      {modes[m].title()}
+                      <small>{modes[m].info()}</small>
                     </span>
                     {mode === m && <Check size={15} />}
                   </button>
@@ -278,7 +282,11 @@ export function Composer(p: Props) {
         </div>
         {command.buttons}
         <div className="grow" />
-        <button className="model" title={p.model || '连接模型后可使用对话和深入研究'} onClick={p.onSettings}>
+        <button
+          className="model"
+          title={p.model || tr('连接模型后可使用对话和深入研究')}
+          onClick={p.onSettings}
+        >
           <ModelLayers />
           <span>{p.model || tr('选择模型')}</span>
           <ChevronDown size={13} />
@@ -288,8 +296,8 @@ export function Composer(p: Props) {
           aria-label={tr('发送')}
           title={
             document.documentElement.dataset.sendKey === 'modified'
-              ? '发送 (Ctrl / ⌘ + Enter)'
-              : '发送 (Enter)'
+              ? tr('发送 (Ctrl / ⌘ + Enter)')
+              : tr('发送 (Enter)')
           }
           onClick={p.onSend}
           disabled={p.disabled || p.readOnly || p.busy || !text.trim()}
@@ -317,6 +325,7 @@ export function NextMessage({
   canMove: boolean
   move: (text: string) => void
 }) {
+  useLocale()
   const [text, set] = useState(() => getState(slot))
   const [parked, park] = useState(() => !!text)
   const sensitive = credentialInDraft(text)
@@ -344,7 +353,7 @@ export function NextMessage({
           aria-label={tr('下一条消息')}
           maxLength={32000}
           rows={2}
-          placeholder="先写下一条，回答结束后再确认发送…"
+          placeholder={tr('先写下一条，回答结束后再确认发送…')}
           value={text}
           onChange={(e) => change(e.target.value)}
           onKeyDown={(e) => {
@@ -359,12 +368,12 @@ export function NextMessage({
         <span className="queue-label">
           <Clock3 size={15} />
           {sensitive
-            ? '可能含有密钥，未保存'
+            ? tr('可能含有密钥，未保存')
             : !working && !canMove
-              ? '请先处理输入框中的草稿'
+              ? tr('请先处理输入框中的草稿')
               : parked || !working
-                ? '本机待发 · 不会自动发送'
-                : '本轮无法插话，补充内容仅留在本机'}
+                ? tr('本机待发 · 不会自动发送')
+                : tr('本轮无法插话，补充内容仅留在本机')}
         </span>
         <div className="grow" />
         {text && (
@@ -386,7 +395,7 @@ export function NextMessage({
             )}
             <button
               className="send"
-              title="仅停止当前回答"
+              title={tr('仅停止当前回答')}
               aria-label={tr('停止回答')}
               onClick={stop}
               disabled={!stop}

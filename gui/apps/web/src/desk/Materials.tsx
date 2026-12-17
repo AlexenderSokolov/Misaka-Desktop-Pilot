@@ -1,4 +1,4 @@
-import { tr } from '../locale'
+import { tr, useLocale } from '../locale'
 import type { Material } from '../api'
 import { type Grant, type PageRange, pageList } from './service'
 
@@ -34,13 +34,14 @@ export function Materials({
   change: (next: Grant[]) => void
   read: (page: number, source?: string) => void
 }) {
+  useLocale()
   function revise(g: Grant, ranges: PageRange[]) {
     change(other.map((item) => (item === g ? { ...g, ranges } : item)))
   }
   return (
     <section className="desk-rule material-groups">
       <div className="desk-line">
-        <h3>对照材料 · {other.length + 1} / 12</h3>
+        <h3>{tr('对照材料 · {count} / 12').replace('{count}', String(other.length + 1))}</h3>
         <span className="grow" />
         <select
           aria-label={tr('添加对照材料')}
@@ -51,13 +52,13 @@ export function Materials({
             if (item) change([...other, { sourceId: item.id, ranges: [{ first: 1, last: item.pages }] }])
           }}
         >
-          <option value="">＋ 添加材料</option>
+          <option value="">{tr('＋ 添加材料')}</option>
           {docs
             .filter((d) => d.id !== primary.id && !other.some((g) => g.sourceId === d.id))
             .map((d) => (
               <option key={d.id} value={d.id} disabled={blocked.includes(d.id)}>
                 {d.name}
-                {blocked.includes(d.id) ? ' · 仅本机' : ''}
+                {blocked.includes(d.id) ? ' ' + tr('· 仅本机') : ''}
               </option>
             ))}
         </select>
@@ -69,15 +70,15 @@ export function Materials({
           <div className="desk-pick" key={g.sourceId}>
             <div className="desk-line">
               <b>
-                {tr('材料')} {i + 2} · {doc?.name ?? '未找到该材料'}
+                {tr('材料')} {i + 2} · {doc?.name ?? tr('未找到该材料')}
               </b>
               <span className="grow" />
               <button className="text-btn" onClick={() => change(other.filter((x) => x !== g))}>
-                移出计划
+                {tr('移出计划')}
               </button>
             </div>
             {denied ? (
-              <p className="desk-caution">仅本机阅读，请先移出计划。</p>
+              <p className="desk-caution">{tr('仅本机阅读，请先移出计划。')}</p>
             ) : (
               doc && (
                 <>
@@ -85,20 +86,19 @@ export function Materials({
                     <div className="desk-line desk-range" key={j}>
                       {(['first', 'last'] as const).map((field) => (
                         <label key={field}>
-                          {field === 'first' ? '起始页' : '结束页'}
+                          {field === 'first' ? tr('起始页') : tr('结束页')}
                           <input
                             type="number"
                             min={1}
                             max={doc.pages}
                             value={range[field] || ''}
-                            aria-label={
-                              '材料 ' +
-                              (i + 2) +
-                              ' 第 ' +
-                              (j + 1) +
-                              ' 段' +
-                              (field === 'first' ? '起始页' : '结束页')
-                            }
+                            aria-label={tr(
+                              field === 'first'
+                                ? '材料 {number} 第 {index} 段起始页'
+                                : '材料 {number} 第 {index} 段结束页',
+                            )
+                              .replace('{number}', String(i + 2))
+                              .replace('{index}', String(j + 1))}
                             onChange={(e) =>
                               revise(
                                 g,
@@ -118,7 +118,7 @@ export function Materials({
                             )
                           }
                         >
-                          移除页段
+                          {tr('移除页段')}
                         </button>
                       )}
                       <button
@@ -132,7 +132,8 @@ export function Materials({
                   ))}
                   <div className="desk-line">
                     <small>
-                      {doc.pages} 页 · {acceptable(g, doc) ? pageList(g.ranges) : '请核对页码和顺序'}
+                      {tr('{pages} 页').replace('{pages}', String(doc.pages))} ·{' '}
+                      {acceptable(g, doc) ? pageList(g.ranges) : tr('请核对页码和顺序')}
                     </small>
                     {g.ranges.length < 32 && g.ranges.at(-1)!.last < doc.pages && (
                       <button

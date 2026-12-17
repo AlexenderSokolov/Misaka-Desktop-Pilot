@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { api, url, err, useGet, refresh } from './api'
-import { useLocale } from './locale'
+import { useLocale, tr } from './locale'
 export const githubPath = (w: string) => '/workspaces/' + url(w) + '/github'
 type Access = { accounts: string[]; registered: boolean }
 export function useGitHub(w: string) {
@@ -14,8 +14,7 @@ export function GitHubLogin({ w }: { w: string }) {
   const { data, error } = useGitHub(w)
   const [busy, wait] = useState(false)
   const path = githubPath(w)
-  const language = useLocale()
-  const t = (zh: string, en: string, ja: string) => (language === 'ja' ? ja : language === 'en' ? en : zh)
+  useLocale()
   async function send(action: string, account?: string) {
     if (busy) return
     wait(true)
@@ -68,22 +67,18 @@ export function GitHubLogin({ w }: { w: string }) {
   }, [path, pending])
   return (
     <details className="gh-connect">
-      <summary>{t('连接 GitHub 账户', 'Connect GitHub', 'GitHub アカウントを接続')}</summary>
+      <summary>{tr('连接 GitHub 账户')}</summary>
       {data?.accounts.map((account) => (
         <div key={account} className="desk-line">
           <b>@{account}</b>
           <button className="text-btn" disabled={busy} onClick={() => send('disconnect', account)}>
-            {t('断开本机连接', 'Disconnect', '切断')}
+            {tr('断开本机连接')}
           </button>
         </div>
       ))}
       {!data?.registered && (
         <label>
-          {t(
-            '当前构建尚未登记应用。可填写 GitHub App 的公开客户端 ID，或单独授权。',
-            'No registered app. Use a public GitHub App client ID or separate authorization.',
-            'アプリ未登録。GitHub App の公開クライアント ID または個別認証を使用してください。',
-          )}
+          {tr('当前构建尚未登记应用。可填写 GitHub App 的公开客户端 ID，或单独授权。')}
           <input
             aria-label="GitHub App client ID"
             autoComplete="off"
@@ -98,7 +93,7 @@ export function GitHubLogin({ w }: { w: string }) {
             github.com/login/device
           </a>{' '}
           · <strong>{pending.code}</strong>{' '}
-          <button onClick={() => send('cancel')}>{t('取消', 'Cancel', 'キャンセル')}</button>
+          <button onClick={() => send('cancel')}>{tr('取消')}</button>
         </p>
       ) : (
         <button
@@ -106,17 +101,13 @@ export function GitHubLogin({ w }: { w: string }) {
           disabled={busy || (!data?.registered && !registration)}
           onClick={() => send('start')}
         >
-          {t('使用 GitHub 登录', 'Sign in with GitHub', 'GitHub でログイン')}
+          {tr('使用 GitHub 登录')}
         </button>
       )}
       <details>
-        <summary>{t('独立授权', 'Separate authorization', '個別認証')}</summary>
+        <summary>{tr('独立授权')}</summary>
         <p className="hint">
-          {t(
-            '仅使用所需仓库的有限权限，反馈只需要 Issues 读写。使用系统凭据存储。',
-            'Limit access to selected repositories. Feedback only needs Issues read/write. Stored with system protection.',
-            '必要なリポジトリのみを許可してください。フィードバックには Issues の読み書き権限が必要です。',
-          )}
+          {tr('仅使用所需仓库的有限权限，反馈只需要 Issues 读写。使用系统凭据存储。')}
         </p>
         <input
           type="password"
@@ -126,7 +117,7 @@ export function GitHubLogin({ w }: { w: string }) {
           onChange={(e) => update(e.target.value)}
         />
         <button className="secondary" disabled={!key || busy || !!pending} onClick={() => send('connect')}>
-          {t('验证并保存', 'Verify and save', '確認して保存')}
+          {tr('验证并保存')}
         </button>
       </details>
       {(problem || error) && <p role="alert">{problem || err(error)}</p>}

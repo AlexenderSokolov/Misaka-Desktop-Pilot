@@ -1,4 +1,4 @@
-import { tr } from '../locale'
+import { tr, useLocale } from '../locale'
 import { useState } from 'react'
 import { api, err, url, useGet, type Material, type Page } from '../api'
 import { useCopy } from './Copies'
@@ -19,6 +19,7 @@ export function ReadingTools({
   others: Material[]
   text: string
 }) {
+  useLocale()
   const [bookmarks, setMarks] = useCopy<number[]>('bookmarks:' + doc.id, [])
   const [term, type] = useState('')
   const [finding, setFinding] = useState(false)
@@ -59,7 +60,7 @@ export function ReadingTools({
             )
           }
         >
-          {bookmarks.includes(page) ? '已加书签' : '加书签'}
+          {bookmarks.includes(page) ? tr('已加书签') : tr('加书签')}
         </button>
         {!!bookmarks.length && (
           <select aria-label={tr('书签')} value="" onChange={(e) => go(+e.target.value)}>
@@ -68,7 +69,7 @@ export function ReadingTools({
             </option>
             {bookmarks.map((n) => (
               <option value={n} key={n}>
-                第 {n} {tr('页')}
+                {tr('第 {page} 页').replace('{page}', String(n))}
               </option>
             ))}
           </select>
@@ -119,14 +120,17 @@ export function ReadingTools({
           {error && <p role="alert">{error}</p>}
           {hits && (
             <p className="desk-caption">
-              {tr('已找到')} {hits.hits.length} {tr('页')}
-              {hits.next ? '，还有未检索的页' : ''}。本机检索不会将文字交给模型。
+              {tr(hits.next ? '已找到 {count} 页，还有未检索的页' : '已找到 {count} 页').replace(
+                '{count}',
+                String(hits.hits.length),
+              )}
+              {tr('。本机检索不会将文字交给模型。')}
             </p>
           )}
           <div className="book-hits">
             {hits?.hits.map((hit) => (
               <button key={hit.page} onClick={() => go(hit.page)}>
-                第 {hit.page} {tr('页')}　{hit.excerpt}
+                {tr('第 {page} 页').replace('{page}', String(hit.page))}　{hit.excerpt}
               </button>
             ))}
           </div>
@@ -149,15 +153,15 @@ export function ReadingTools({
             <b>{peer.name}</b>
             <div className="desk-line">
               <button disabled={otherPage <= 1} onClick={() => move(otherPage - 1)}>
-                前页
+                {tr('前页')}
               </button>
               {otherPage} / {peer.pages}
               <button disabled={otherPage >= peer.pages} onClick={() => move(otherPage + 1)}>
-                后页
+                {tr('后页')}
               </button>
               <button onClick={() => select('')}>{tr('结束对读')}</button>
             </div>
-            <p>{peerPage.data?.text || (peerPage.error ? err(peerPage.error) : '暂无文字层')}</p>
+            <p>{peerPage.data?.text || (peerPage.error ? err(peerPage.error) : tr('暂无文字层'))}</p>
           </article>
         </div>
       )}

@@ -570,6 +570,11 @@ def normalize_limits(raw=None):
         if not isinstance(raw["diagnostics"], bool):
             raise ValueError("diagnostics must be a boolean")
         result["diagnostics"] = raw["diagnostics"]
+    if raw.get("output_language") is not None:
+        language = raw["output_language"]
+        if language not in ("zh-CN", "en", "ja"):
+            raise ValueError("Output language must be zh-CN, en or ja.")
+        result["output_language"] = language
     if raw.get("context_threshold") is not None:
         threshold = raw["context_threshold"]
         if (isinstance(threshold, bool) or not isinstance(threshold, (int, float))
@@ -1168,6 +1173,8 @@ def _resume(con, run_id, *, driver_lock, clarification):
         raise ValueError(f"Research run not found: {run_id}")
     if current["status"] == "done":
         raise ValueError(f"Research run {run_id} is done; start a new run instead of resuming it.")
+    if current["status"] == "revoked" or current.get("phase") == "withdrawn":
+        raise ValueError(f"Research run {run_id} has been revoked; its authorization cannot be resumed.")
     if (current["driver_lock"] and current["driver_lock"] != driver_lock
             and (current["driver_expires"] is None or current["driver_expires"] >= time.time())):
         raise ValueError(f"Research run {run_id} is already being driven by another process.")

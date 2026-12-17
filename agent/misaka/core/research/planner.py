@@ -871,6 +871,19 @@ def user_instructions(run):
             "open, how soon the run should end -- holds here as it did at the root.\n")
 
 
+def output_language_instruction(language):
+    """A run-level output choice for every model-facing research role."""
+    names = {"zh-CN": "Simplified Chinese", "en": "English", "ja": "Japanese"}
+    if language not in names:
+        return ""
+    return (f"\n# Output language\nWrite the research prose and explanations in {names[language]}. "
+            "Keep original quotations, citation markers, page numbers and protocol fields unchanged.\n")
+
+
+def language_instruction(run):
+    return output_language_instruction(runs.limits(run).get("output_language"))
+
+
 STANDARD_PLAN = """# Standard research
 Plan a direct answer proportional to the question, in its language. Use misaka_research_assign once.
 When local inputs are named, dispatch the lookup directly. Do not perform it again while planning.
@@ -959,7 +972,7 @@ and without planning what another node of the graph already owns.
     prompt += navigation(run["id"])
     if not standard:
         prompt += "\nRead the live workspace view before planning.\n"
-    prompt += plan_approval_prompt(cfg, run)
+    prompt += plan_approval_prompt(cfg, run) + language_instruction(run)
     action, raw = _command(
         con, run, cfg, worker, node, prompt, key="plan", name="misaka_research_assign",
         description=("Assign a focused plan of one to three cards, without branches or a red team." if standard
@@ -1257,7 +1270,7 @@ def synthesize(con, run, cfg, worker, node, task_rows, *, followup=None, round=1
 
 # Material map (follow the lookup for full findings, check risks, sources and counterevidence before concluding)
 """ + handoff.materials("research-material-map", task_sources(con, run, task_rows), active)
-              + navigation(run["id"]))
+              + navigation(run["id"]) + language_instruction(run))
     session_dir = _lo_session(run, node)
     path = lo_session_file(run, node)
     tools = tuple(tool for tool in (followup, dissolve, erratum) if tool is not None)
@@ -1684,7 +1697,8 @@ def reconcile(con, run, cfg, worker, *, round, material, validate):
     return recorded
 
 
-def task_body(task, *, run_id=None, node=None, siblings=(), previous=(), lo_session=None, standard=False):
+def task_body(task, *, run_id=None, node=None, siblings=(), previous=(), lo_session=None, standard=False,
+              output_language=None):
     """The card's own contract: only what this task needs to say. The researcher's working rules
     are RESEARCH_SISTER_DISCIPLINE (her system prompt, once per session) and the tools' own
     guidelines, so they are not repeated here. ``node`` is the branch the card belongs to (its
@@ -1708,7 +1722,8 @@ material counterevidence and limitations are recorded. Submit with misaka_card_c
     if run_id is not None:
         approach += navigation(run_id)
     if "instructions" in task:
-        return task["instructions"].rstrip() + "\n\n" + approach
+        return (task["instructions"].rstrip() + "\n\n" + approach
+                + output_language_instruction(output_language))
     methods = ""
     for key, label in (("method", "method"), ("source_strategy", "source strategy"), ("falsifiers", "falsifiers")):
         value = task.get(key)
@@ -1766,4 +1781,4 @@ Where material cannot be obtained you may still conclude -- with the gap named, 
   fact|calculation|inference|interpretation|normative, `source_file` with #Lstart-Lend or `doc_id` + `page`,
   optional `quote`). For key numbers record version, table, row, column, unit, sample and calculation (op,
   values, expected, tolerance). Link a correction with supersedes and correction_reason. Name remaining risks and list unresolved points in `uncertain`.
-"""
+""" + output_language_instruction(output_language)

@@ -195,10 +195,7 @@
   margin-top: auto;
   text-align: center;
   color: var(--muted);
-  font:
-    0.875rem / 1.6 'Geist Variable',
-    'Noto Sans SC Variable',
-    sans-serif;
+  font: 0.875rem / 1.6 var(--font-sans);
 }
 .desk-source > .secondary {
   margin-top: 20px;

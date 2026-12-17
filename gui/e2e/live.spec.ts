@@ -432,3 +432,62 @@ test('two selected works retain their own grants, page identities and the questi
   await expect(page.getByText(/有回执的原文选段涉及 2 页/)).toBeVisible({ timeout: 17000 })
   await expect(page.getByText('本稿仍待核对，暂不能采用。', { exact: false })).toBeVisible()
 })
+
+test('switching zh-CN, en, ja and back keeps the draft and does not touch the service', async ({
+  page,
+}) => {
+  test.setTimeout(90000)
+  await enter(page)
+  await page.getByRole('button', { name: '新建项目' }).click()
+  await page.getByLabel('项目名称').fill('三语草稿')
+  await page.getByRole('button', { name: '创建项目' }).click()
+  await expect(page.locator('.project-picker')).toContainText('三语草稿')
+  const textbox = page.getByLabel('研究问题')
+  const draft = '一段不应遗失的三语草稿'
+  await textbox.fill(draft)
+  await expect(page.getByRole('button', { name: '发送', exact: true })).toBeEnabled()
+  const state = () =>
+    page.evaluate(async () => {
+      const read = async (path: string) =>
+        (
+          await fetch('/api/v1' + path, {
+            headers: { Authorization: 'Bearer ' + sessionStorage.getItem('pair') },
+          })
+        ).json()
+      const workspaces = await read('/workspaces')
+      const workspaceId = workspaces.workspaces[0]?.id
+      if (!workspaceId) throw Error('expected a workspace')
+      const scoped = (path: string) => read(path + '?workspaceId=' + workspaceId)
+      return JSON.stringify({
+        workspaces,
+        sessions: await scoped('/sessions'),
+        materials: await read('/workspaces/' + workspaceId + '/materials'),
+        runs: await scoped('/research/runs'),
+        interactions: await scoped('/interactions'),
+      })
+    })
+  expect(JSON.parse(await state()).workspaces.workspaces).toHaveLength(1)
+  const before = await state()
+  const writes: string[] = []
+  page.on('request', (request) => {
+    if (request.method() !== 'GET' && new URL(request.url()).pathname.startsWith('/api/v1/'))
+      writes.push(request.method() + ' ' + new URL(request.url()).pathname)
+  })
+  const picker = page.getByLabel('语言 / Language / 言語')
+  const locales = [
+    ['en', /^Welcome to\s+Misaka-Agent$/, 'Research question', 'Send', 'Model settings'],
+    ['ja', /^ようこそ\s+Misaka-Agent$/, '調査課題', '送信', 'モデル設定'],
+    ['zh-CN', /^欢迎使用\s+Misaka-Agent$/, '研究问题', '发送', '模型设置'],
+  ] as const
+  for (const [locale, heading, label, send, settings] of locales) {
+    await picker.selectOption(locale)
+    await expect(page.getByRole('heading', { name: heading })).toBeVisible()
+    await expect(page.getByLabel(label)).toHaveValue(draft)
+    await expect(page.getByRole('button', { name: send, exact: true })).toBeEnabled()
+    await expect(page.locator('html')).toHaveAttribute('lang', locale)
+    await expect(page.getByRole('button', { name: settings, exact: true }).first()).toBeVisible()
+    expect(await picker.inputValue()).toBe(locale)
+  }
+  expect(writes).toEqual([])
+  expect(await state()).toBe(before)
+})

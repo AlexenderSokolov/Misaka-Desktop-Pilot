@@ -2,13 +2,15 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ClipboardList, MessageCircle, RefreshCw } from 'lucide-react'
 import { Dialog } from './Panels'
-import { api, cache, err, id, url, type Setup } from './api'
-import { useLocale } from './locale'
+import { api, cache, err, id, modelLabel, refresh, url, type Generation, type Setup } from './api'
+import { GenerationFields, generationIssue, profileText } from './GenerationControls'
+import { tr, useLocale } from './locale'
 import './team-board.css'
 
 type Card = {
   id: string
   member: string
+  model?: string
   title: string
   body: string
   needs: string[]
@@ -29,11 +31,19 @@ type Turn = {
   tokens?: number
 }
 type Snapshot = { tasks: Card[]; turns: Turn[]; busy: boolean }
-type Request = { member: string; taskId?: string; requestId: string; carry: boolean; text: string }
+type Request = {
+  member: string
+  taskId?: string
+  requestId: string
+  carry: boolean
+  text: string
+  model?: string
+  generationSettings?: Generation
+}
 type Preview = {
   member: string
   model: string
-  config: { endpoint: string }
+  config: { endpoint: string; contextWindow?: number; maxOutput?: number; reasoning?: string }
   text: string
   prompt: string
   approval: string
@@ -45,26 +55,39 @@ type Props = {
   initial?: Mode
   member?: string
   question?: string
+  title?: string
+  taskId?: string
+  model?: string
+  generationSettings?: Generation
   close: () => void
 }
 
-const states: Record<string, string[]> = {
-  ready: ['可指派', 'Ready', '待機中'],
-  todo: ['等待前置任务', 'Waiting on dependencies', '依存待ち'],
-  running: ['正在处理', 'Running', '処理中'],
-  done: ['已通过', 'Approved', '承認済み'],
-  completed: ['已回复', 'Replied', '返信済み'],
-  review: ['等我审阅', 'Needs review', 'レビュー待ち'],
-  stopped: ['已停止', 'Stopped', '停止済み'],
-  unknown: ['结果未知，未自动重发', 'Unknown · not retried', '結果不明・再送なし'],
-  unsent: ['未发出', 'Not sent', '未送信'],
-  incomplete: ['回复不完整', 'Incomplete reply', '返信未完了'],
+const states: Record<string, string> = {
+  ready: '可指派',
+  todo: '等待前置任务',
+  running: '正在处理',
+  done: '已通过',
+  completed: '已回复',
+  review: '等我审阅',
+  stopped: '已停止',
+  unknown: '结果未知，未自动重发',
+  unsent: '未发出',
+  incomplete: '回复不完整',
 }
-export function TeamBoard({ w, setup, initial = 'task', member, question = '', close }: Props) {
+export function TeamBoard({
+  w,
+  setup,
+  initial = 'task',
+  member,
+  question = '',
+  title = '',
+  taskId,
+  model: seedModel,
+  generationSettings: seedGeneration,
+  close,
+}: Props) {
   const language = useLocale()
-  const i = language === 'ja' ? 2 : language === 'en' ? 1 : 0
-  const t = (cn: string, en: string, ja: string) => [cn, en, ja][i]
-  const status = (s: string) => states[s]?.[i] ?? s
+  const status = (s: string) => tr(states[s] ?? s)
   const path = '/workspaces/' + url(w) + '/team'
   const { data, error, refetch } = useQuery<Snapshot>({
     queryKey: [path],
@@ -72,14 +95,36 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
     refetchInterval: (q) => (q.state.data?.busy ? 1000 : 10000),
   })
   const [tab, setTab] = useState<Mode>(initial)
-  const [recipient, pick] = useState(member || setup.sisters[0] || '')
+  const seedMember = member || setup.sisters[0] || ''
+  const [recipient, pick] = useState(seedMember)
   const [drafts, write] = useState<Record<string, string>>({ [initial + ':' + recipient]: question })
-  const [titles, label] = useState<Record<string, string>>({})
+  const [titles, label] = useState<Record<string, string>>({ [recipient]: title })
+  const [models, chooseModel] = useState<Record<string, string>>(
+    seedMember && seedModel ? { [seedMember]: seedModel } : {},
+  )
+  const [generations, chooseGeneration] = useState<Record<string, Generation>>(
+    seedMember && seedGeneration ? { [seedMember]: seedGeneration } : {},
+  )
+  const [actionOverrides, setActionOverrides] = useState<
+    Record<string, { model?: boolean; generationSettings?: boolean }>
+  >(
+    seedMember && (seedModel || (seedGeneration && Object.keys(seedGeneration).length))
+      ? {
+          [seedMember]: {
+            model: !!seedModel,
+            generationSettings: !!seedGeneration && Object.keys(seedGeneration).length > 0,
+          },
+        }
+      : {},
+  )
+  const [confirmSettings, setConfirmSettings] = useState(false)
   const [needs, requireCards] = useState<string[]>([])
   const [carry, keep] = useState(false)
+  const [assignment, setAssignment] = useState(taskId || '')
   const [review, comment] = useState<Record<string, string>>({})
   const [busy, wait] = useState(false)
   const [problem, fail] = useState('')
+  const [saved, setSaved] = useState('')
   const [plan, set] = useState<{ req: Request; preview: Preview }>()
   const key = tab + ':' + recipient
   const value = drafts[key] ?? ''
@@ -87,6 +132,59 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
   const contacts = data?.turns.filter((s) => !s.taskId && s.member === recipient) ?? []
   const blocked = !setup.configured || setup.preferences?.localOnly
   const known = setup.sisters.includes(recipient)
+  const project = setup.preferenceScopes?.project
+  const savedModel = setup.sisterModels?.[recipient] || ''
+  const model = models[recipient] ?? savedModel
+  const savedGeneration = setup.preferences?.rolesGeneration?.[recipient] ?? {}
+  const generation = generations[recipient] ?? savedGeneration
+  const caps = setup.modelCapabilities?.[model]
+  const inheritedGeneration = { ...setup.preferences?.generationSettings, ...savedGeneration }
+  const settingsIssue = generationIssue(caps, { ...inheritedGeneration, ...generation })
+  const settingsDirty = model !== savedModel || JSON.stringify(generation) !== JSON.stringify(savedGeneration)
+  const override = actionOverrides[recipient]
+  const explicitOverride = !!override
+  const modelChoices = (setup.providers ?? [])
+    .filter((provider) => provider.hasCredential)
+    .flatMap((provider) => provider.models.map((name) => provider.id + '/' + name))
+  function requestSettings(name: string) {
+    const selectedModel = models[name] ?? setup.sisterModels?.[name] ?? ''
+    const selectedGeneration = generations[name] ?? setup.preferences?.rolesGeneration?.[name] ?? {}
+    const flags = actionOverrides[name]
+    return {
+      ...(flags?.model && selectedModel ? { model: selectedModel } : {}),
+      ...(flags?.generationSettings ? { generationSettings: selectedGeneration } : {}),
+    }
+  }
+  async function saveMemberSettings() {
+    if (!project || !known || !settingsDirty || settingsIssue || busy) return
+    wait(true)
+    fail('')
+    setSaved('')
+    try {
+      const roles = { ...project.values.roles, [recipient]: model }
+      const rolesGeneration = { ...project.values.rolesGeneration }
+      if (Object.keys(generation).length) rolesGeneration[recipient] = generation
+      else delete rolesGeneration[recipient]
+      const updated = await api.post<Setup>('/setup/preferences', {
+        workspaceId: w,
+        scope: 'project',
+        revision: project.revision,
+        values: { ...project.values, roles, rolesGeneration },
+      })
+      if (updated.preferenceScopes?.project.revision !== project.revision + 1)
+        throw new Error(tr('设置已经变化，请重新检查。'))
+      cache.setQueryData(['/setup?workspaceId=' + url(w)], updated)
+      await refresh('/setup?workspaceId=' + url(w), '/setup')
+      setSaved(
+        tr('已保存成员模型与推理设置。'),
+      )
+      setConfirmSettings(false)
+    } catch (e) {
+      fail(err(e))
+    } finally {
+      wait(false)
+    }
+  }
   async function submit(body: object) {
     if (busy) return false
     wait(true)
@@ -106,12 +204,15 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
   }
   async function preview(task?: Card) {
     if (busy) return
+    const target = task ?? data?.tasks.find((item) => item.id === assignment)
     const req = {
-      member: task?.member ?? recipient,
-      taskId: task?.id,
-      text: task ? '' : value,
-      carry: !task && carry,
+      member: target?.member ?? recipient,
+      taskId: target?.id,
+      text: target ? '' : value,
+      carry: !target && carry,
       requestId: id(),
+      ...requestSettings(target?.member ?? recipient),
+      ...(target?.model ? { model: target.model } : {}),
     }
     wait(true)
     fail('')
@@ -138,6 +239,7 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
       title: titles[recipient],
       body: value,
       needs,
+      ...requestSettings(recipient),
     })
     if (ok) {
       label({ ...titles, [recipient]: '' })
@@ -160,16 +262,16 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
             disabled={busy}
             onClick={() => void submit({ action: 'stop', requestId: id(), target: turn.id })}
           >
-            {t('停止本次投递', 'Stop this request', '今回の送信を停止')}
+            {tr('停止本次投递')}
           </button>
         )}
       </div>
     )
   }
-  const board = t('项目任务板', 'Project tasks', 'プロジェクトのタスク')
-  const messages = t('单独联系', 'Direct messages', '個別メッセージ')
+  const board = tr('项目任务板')
+  const messages = tr('单独联系')
   return (
-    <Dialog title={t('成员与任务', 'Team and tasks', 'メンバーとタスク')} close={close} wide>
+    <Dialog title={tr('成员与任务')} close={close} wide>
       <div className="team-board">
         <div className="team-row">
           <button
@@ -194,47 +296,29 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
             <MessageCircle size={16} />
             {messages}
           </button>
-          <button
-            className="icon"
-            aria-label={t('刷新任务', 'Refresh tasks', '更新')}
-            onClick={() => void refetch()}
-          >
+          <button className="icon" aria-label={tr('刷新任务')} onClick={() => void refetch()}>
             <RefreshCw size={15} />
           </button>
         </div>
         {error && <p role="alert">{err(error)}</p>}
         {problem && <p role="alert">{problem}</p>}
-        {!setup.sisters.length && (
-          <p>
-            {t(
-              '在设置的成员与协作中添加成员后即可指派任务。',
-              'Add members in Settings before assigning tasks.',
-              '設定でメンバーを追加するとタスクを割り当てられます。',
-            )}
-          </p>
-        )}
-        {blocked && (
-          <p className="hint">
-            {t(
-              '请检查模型与隐私设置。仍可查阅任务和已有回复。',
-              'Check model and privacy settings. Existing tasks and messages remain available.',
-              'モデル設定と権限を確認してください。既存の情報は閲覧できます。',
-            )}
-          </p>
-        )}
+        {!setup.sisters.length && <p>{tr('在设置的成员与协作中添加成员后即可指派任务。')}</p>}
+        {blocked && <p className="hint">{tr('请检查模型与隐私设置。仍可查阅任务和已有回复。')}</p>}
         {data && (
           <div className="team-grid">
             <fieldset disabled={busy}>
               <label>
-                {t('选择成员', 'Member', 'メンバー')}
+                {tr('选择成员')}
                 <select
-                  aria-label={t('选择成员', 'Member', 'メンバー')}
+                  aria-label={tr('选择成员')}
                   value={recipient}
                   onChange={(e) => {
                     pick(e.target.value)
                     keep(false)
                     set(undefined)
                     requireCards([])
+                    setConfirmSettings(false)
+                    setSaved('')
                   }}
                 >
                   {!known && <option value={recipient}>—</option>}
@@ -245,9 +329,99 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
                   ))}
                 </select>
               </label>
+              <details className="model-limits" open={settingsDirty}>
+                <summary>
+                  {tr('成员模型与推理')}
+                </summary>
+                <label>
+                  {tr('成员模型')}
+                  <select
+                    aria-label={tr('成员模型')}
+                    value={model}
+                    onChange={(e) => {
+                      chooseModel({ ...models, [recipient]: e.target.value })
+                      setActionOverrides((prior) =>
+                        prior[recipient]
+                          ? { ...prior, [recipient]: { ...prior[recipient], model: true } }
+                          : prior,
+                      )
+                      setConfirmSettings(false)
+                      setSaved('')
+                      set(undefined)
+                    }}
+                  >
+                    <option value="">{tr('选择模型')}</option>
+                    {model && !modelChoices.includes(model) && (
+                      <option value={model} disabled>
+                        {modelLabel(setup, model)} · {tr('不可用')}
+                      </option>
+                    )}
+                    {modelChoices.map((ref) => (
+                      <option key={ref} value={ref}>
+                        {modelLabel(setup, ref)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {caps ? (
+                  <GenerationFields
+                    caps={caps}
+                    label={recipient + ' '}
+                    value={generation}
+                    inherited={inheritedGeneration}
+                    onChange={(value) => {
+                      chooseGeneration({ ...generations, [recipient]: value })
+                      setActionOverrides((prior) =>
+                        prior[recipient]
+                          ? { ...prior, [recipient]: { ...prior[recipient], generationSettings: true } }
+                          : prior,
+                      )
+                      setConfirmSettings(false)
+                      setSaved('')
+                      set(undefined)
+                    }}
+                  />
+                ) : (
+                  <p className="hint">
+                    {tr('未取得模型能力，请刷新设置。')}
+                  </p>
+                )}
+                {!project ? (
+                  <p className="hint">
+                    {tr('当前服务未提供项目偏好，无法保存成员覆盖。')}
+                  </p>
+                ) : (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={!known || !model || !settingsDirty || !!settingsIssue || busy || blocked}
+                    onClick={() => {
+                      if (!confirmSettings) setConfirmSettings(true)
+                      else void saveMemberSettings()
+                    }}
+                  >
+                    {confirmSettings ? tr('确认保存成员设置') : tr('保存成员设置')}
+                  </button>
+                )}
+                {settingsDirty && (
+                  <p className="hint">
+                    {explicitOverride
+                      ? tr('本次创建或指派会发送当前模型与推理覆盖；保存成员设置不会自动投递。')
+                      : tr('模型与推理保存到本项目偏好；未保存前不会创建任务或预览投递。')}
+                  </p>
+                )}
+                {saved && <p role="status">{saved}</p>}
+              </details>
+              <p className="hint">
+                {tr('本次生效')} ·{' '}
+                {model ? modelLabel(setup, model) : tr('沿用项目成员偏好')}
+                {' · '}
+                {profileText({ ...inheritedGeneration, ...generation })}
+                {explicitOverride && ' · ' + tr('动作指定的模型与推理作为本次请求的顶层覆盖发送。')}
+              </p>
               {tab === 'task' && (
                 <label>
-                  {t('任务标题', 'Task title', 'タスク名')}
+                  {tr('任务标题')}
                   <input
                     maxLength={180}
                     value={titles[recipient] || ''}
@@ -256,9 +430,7 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
                 </label>
               )}
               <label>
-                {tab === 'task'
-                  ? t('交给成员的要求', 'Assignment', '依頼内容')
-                  : t('单独留言', 'Message', '個別メッセージ')}
+                {tab === 'task' ? tr('交给成员的要求') : tr('单独留言')}
                 <textarea
                   rows={5}
                   maxLength={8000}
@@ -274,7 +446,7 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
                   {data.tasks.length > 0 && (
                     <details>
                       <summary>
-                        {t('前置任务', 'Dependencies', '先行タスク')} · {needs.length}
+                        {tr('前置任务')} · {needs.length}
                       </summary>
                       {data.tasks.map((task) => (
                         <label className="team-choice" key={task.id}>
@@ -293,22 +465,46 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
                     </details>
                   )}
                   <p className="hint">
-                    {t(
-                      '保存和完成前置任务都不会自动调用模型。确认投递时只发送任务要求与本卡修订意见。',
-                      'Saving and completing dependencies do not start work. Check what will be sent before dispatch.',
-                      '保存や前提タスクの完了で自動実行されません。送信前に内容を確認してください。',
-                    )}
+                    {tr('保存和完成前置任务都不会自动调用模型。确认投递时只发送任务要求与本卡修订意见。')}
                   </p>
                   <button
                     className="secondary"
-                    disabled={!known || !titles[recipient]?.trim() || needs.length > 30}
+                    disabled={
+                      !known ||
+                      !titles[recipient]?.trim() ||
+                      needs.length > 30 ||
+                      (settingsDirty && !explicitOverride) ||
+                      (explicitOverride && blocked)
+                    }
                     onClick={() => void create()}
                   >
-                    {t('保存任务卡', 'Save task', 'タスクを保存')}
+                    {tr('保存任务卡')}
                   </button>
                 </>
               ) : (
                 <>
+                  {data.tasks.length > 0 && (
+                    <label>
+                      {tr('关联任务')}
+                      <select
+                        aria-label={tr('关联任务')}
+                        value={assignment}
+                        onChange={(e) => {
+                          setAssignment(e.target.value)
+                          set(undefined)
+                        }}
+                      >
+                        <option value="">{tr('不关联任务')}</option>
+                        {data.tasks
+                          .filter((task) => task.member === recipient)
+                          .map((task) => (
+                            <option key={task.id} value={task.id}>
+                              {task.title} · {status(task.status)}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  )}
                   {contacts.length > 0 && (
                     <label className="team-choice">
                       <input
@@ -319,26 +515,22 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
                           set(undefined)
                         }}
                       />
-                      {t(
-                        '附带本成员最近 4 轮以内的同模型对话',
-                        'Include up to four prior turns with this member and model',
-                        '同じメンバーとモデルの直近最大4件を添付',
-                      )}
+                      {tr('附带本成员最近 4 轮以内的同模型对话')}
                     </label>
                   )}
-                  <p className="hint">
-                    {t(
-                      '不附带项目文献、私注、其他成员消息或终端历史。',
-                      'No project files, annotations, other members’ messages or terminal history.',
-                      '資料、個人メモ、他のメンバーの発言、端末履歴は添付しません。',
-                    )}
-                  </p>
+                  <p className="hint">{tr('不附带项目文献、私注、其他成员消息或终端历史。')}</p>
                   <button
                     className="secondary"
-                    disabled={!known || !value.trim() || blocked || working(recipient)}
+                    disabled={
+                      !known ||
+                      !value.trim() ||
+                      blocked ||
+                      working(recipient) ||
+                      (settingsDirty && !explicitOverride)
+                    }
                     onClick={() => void preview()}
                   >
-                    {t('预览投递', 'Preview message', '送信内容を確認')}
+                    {tr('预览投递')}
                   </button>
                 </>
               )}
@@ -348,19 +540,20 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
                     {plan.preview.member} · {plan.preview.model.split('/').at(-1)}
                   </strong>
                   <p>
-                    {plan.preview.config.endpoint} · {t('最多 1 次调用', 'At most 1 request', '最大1回')}
+                    {plan.preview.config.endpoint} · {profileText(plan.preview.config)} ·{' '}
+                    {tr('最多 1 次调用')}
                   </p>
                   <p>{plan.preview.text}</p>
                   <details>
-                    <summary>{t('核对完整请求', 'View full request', '送信内容の詳細')}</summary>
+                    <summary>{tr('核对完整请求')}</summary>
                     <pre>{plan.preview.prompt}</pre>
                   </details>
                   <div className="team-row">
                     <button className="primary" disabled={blocked} onClick={() => void send()}>
-                      {t('确认投递一次', 'Confirm one request', '1回送信')}
+                      {tr('确认投递一次')}
                     </button>
                     <button className="text-btn" onClick={() => set(undefined)}>
-                      {t('取消', 'Cancel', 'キャンセル')}
+                      {tr('取消')}
                     </button>
                   </div>
                 </div>
@@ -376,13 +569,14 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
                         <div className="team-row">
                           <strong>{task.title}</strong>
                           <small>
-                            {task.member} · {status(task.status)}
+                            {task.member}
+                            {task.model ? ' · ' + modelLabel(setup, task.model) : ''} · {status(task.status)}
                           </small>
                         </div>
                         <p>{task.body}</p>
                         {task.needs.length > 0 && (
                           <small>
-                            {t('依赖', 'Depends on', '依存先')} ·{' '}
+                            {tr('依赖')} ·{' '}
                             {task.needs
                               .map((n) => data.tasks.find((x) => x.id === n)?.title ?? n)
                               .join(' / ')}
@@ -392,7 +586,7 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
                         {items.slice(0, 1).map(record)}
                         {items.length > 1 && (
                           <details>
-                            <summary>{t('更早的回执', 'Earlier receipts', '過去の記録')}</summary>
+                            <summary>{tr('更早的回执')}</summary>
                             {items.slice(1).map(record)}
                           </details>
                         )}
@@ -404,13 +598,13 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
                             }
                             onClick={() => void preview(task)}
                           >
-                            {t('核对任务并指派', 'Review and assign', '確認して依頼')}
+                            {tr('核对任务并指派')}
                           </button>
                         )}
                         {task.status === 'review' && (
                           <div>
                             <label>
-                              {t('请成员修改的内容', 'Requested changes', '修正依頼')}
+                              {tr('请成员修改的内容')}
                               <textarea
                                 rows={2}
                                 maxLength={4000}
@@ -433,9 +627,7 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
                                 })
                               }
                             >
-                              {review[task.id]?.trim()
-                                ? t('退回并保留意见', 'Return with feedback', '修正を依頼')
-                                : t('通过审阅', 'Approve', '承認する')}
+                              {review[task.id]?.trim() ? tr('退回并保留意见') : tr('通过审阅')}
                             </button>
                           </div>
                         )}
@@ -443,7 +635,7 @@ export function TeamBoard({ w, setup, initial = 'task', member, question = '', c
                     )
                   })
                 ) : (
-                  <p className="hint">{t('还没有项目任务。', 'No tasks yet.', 'タスクはありません。')}</p>
+                  <p className="hint">{tr('还没有项目任务。')}</p>
                 )
               ) : (
                 contacts.map(record)

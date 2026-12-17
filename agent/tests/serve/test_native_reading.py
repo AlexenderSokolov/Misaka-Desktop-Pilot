@@ -7,7 +7,8 @@ from uuid import uuid4
 
 import pytest
 
-from misaka.serve import desk_model, reading
+from misaka.serve import desk_model, native_reading, reading, reading_operations
+from misaka.serve import desk_store as store
 from tests.serve.test_desk import Desk, browser
 
 
@@ -133,16 +134,19 @@ def test_graph_branches_compare_reread_and_exact_quotes(study):
     assert section["quotes"][0]["quote"] == "外来流民"
     assert section["quotes"][0]["page"] == 5
     assert len(section["quotes"]) == 1 and section["pending"] == 1
-    branch = act(d, first, "reconstruct", lenses=["经济角度", "社会角度"])
+    branch = act(d, first, "reconstruct", lenses=["经济角度", "社会角度"], focus="户籍边界焦点")
     assert len(d.prompts) == 3 and len(branch["nodes"]) == 3
     assert all("旧判断留档1" not in p for p in d.prompts[1:3])
     assert "经济角度" not in d.prompts[2] and "社会角度" not in d.prompts[1]
-    compared = act(d, branch, "compare", "N1", using=["N2"])
+    assert all("户籍边界焦点" in p for p in d.prompts[1:3])
+    compared = act(d, branch, "compare", "N1", using=["N2"], focus="对照焦点")
     assert compared["nodes"][-1]["parents"] == ["N1", "N2"]
     assert "旧判断留档2" in d.prompts[3] and "旧判断留档3" in d.prompts[3]
-    reread = act(d, compared, "reread", "N0", using=["N3"])
+    assert "对照焦点" in d.prompts[3]
+    reread = act(d, compared, "reread", "N0", using=["N3"], focus="重读焦点")
     assert reread["nodes"][-1]["parents"] == ["N0", "N3"]
     assert "旧判断留档1" in d.prompts[-1] and "旧判断留档4" in d.prompts[-1]
+    assert "重读焦点" in d.prompts[-1]
     assert reread["nodes"][0]["summary"] == "结论1"
     assert len(d.prompts) == 5 and all(
         "外来流民" in p
@@ -161,6 +165,47 @@ def test_graph_branches_compare_reread_and_exact_quotes(study):
     )
     assert "Q7X" not in str(reread)
     post(d, {**d.open_request, "question": "混淆旧操作"}, 409)
+
+
+def test_selected_node_focus_and_cross_project_denials(study):
+    d = study
+    graph = post(d, d.open_request)
+    branch = act(d, graph, "reconstruct", lenses=["经济角度", "社会角度"])
+    before = len(d.prompts)
+    focused = act(d, branch, "generate", "N1", focus="只看指定节点的限定")
+    assert focused["current"] == "N1"
+    assert "只看指定节点的限定" in d.prompts[-1]
+    assert "社会角度" not in d.prompts[-1]
+    assert len(focused["nodes"][0]["sections"]) == 0
+    assert len(focused["nodes"][1]["sections"]) == 2
+    assert len(d.prompts) == before + 1
+
+    other = Desk(
+        d.client,
+        d.client.post("/api/v1/workspaces", json={"name": "其他项目"}).json()["id"],
+    )
+    other.graph = other.path.removesuffix("desk") + "reading-graph"
+    other.open_request = {
+        **d.open_request,
+        "requestId": uuid4().hex,
+        "materials": [{"sourceId": d.sid, "ranges": [{"first": 5, "last": 5}]}],
+    }
+    # The sample belongs to the first project, so create the second reading with
+    # its own explicitly imported material rather than reusing a foreign grant.
+    added = d.client.post(
+        f"/api/v1/workspaces/{other.id}/materials",
+        params={"name": "另一项目.txt"},
+        content="另一项目的原文。".encode(),
+    ).json()
+    other.open_request["materials"] = [
+        {"sourceId": added["id"], "ranges": [{"first": 1, "last": 1}]}
+    ]
+    foreign = post(other, other.open_request)
+    req = prepare(d, focused, "generate", "N1")
+    post(d, {**req, "readingId": foreign["id"]}, 404)
+    post(d, {**req, "operation": {"method": "generate", "nodeId": "N999"}}, 409)
+    post(d, {**req, "revision": req["revision"] + 1}, 409)
+    assert len(d.prompts) == before + 1
 
 
 def test_stale_approval_revocation_and_interruption(study, monkeypatch):
@@ -205,6 +250,16 @@ def test_stale_approval_revocation_and_interruption(study, monkeypatch):
 
 def test_japanese_token_search():
     assert {"かた", "たり", "カナ"}.issubset(reading._terms("かたり カナ"))
+
+
+def test_legacy_reading_digest_ignores_omitted_focus():
+    cmd = native_reading.Step(
+        action="preview", requestId="legacy", readingId="reading", revision=0,
+        model="test/reader", operation={"method": "overview", "nodeId": "N0"},
+    )
+    legacy = cmd.model_dump()
+    legacy["operation"].pop("focus")
+    assert reading_operations._digest(cmd) == store.request_digest(legacy)
 
 
 def test_all_actions_use_their_native_methods_and_keep_prior_authorization(study):

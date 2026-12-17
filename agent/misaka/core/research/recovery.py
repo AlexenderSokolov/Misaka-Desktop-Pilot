@@ -639,6 +639,9 @@ async def verify_takeover(con, run_id):
     def refuse(state, message):
         return TakeoverCheck(False, state, message, expected_lock, expected_root, expected_claims)
 
+    if run["status"] == "revoked" or run.get("phase") == "withdrawn":
+        return refuse("revoked", f"Research run {run_id} has been revoked; its authorization was withdrawn.")
+
     original = (await asyncio.to_thread(readSessionHeader, expected_root)).get("id") if expected_root else None
     if original and run["origin_session"] and original != run["origin_session"]:
         return refuse("unverified", f"Research run {run_id} root session identity changed. Check the saved window.")
@@ -699,7 +702,7 @@ async def inspect_recoverable_runs(con, workspace=None, *, session_id=None):
         return []
     rows = con.execute(
         "SELECT id, question, status, workspace, root_session, origin_session, updated_at "
-        "FROM research_runs WHERE status != 'done' ORDER BY updated_at DESC",
+        "FROM research_runs WHERE status NOT IN ('done', 'revoked') ORDER BY updated_at DESC",
     ).fetchall()
     folded_ws = home.folded(workspace) if workspace else None
     results = []

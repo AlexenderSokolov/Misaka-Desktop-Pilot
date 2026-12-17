@@ -1,4 +1,4 @@
-import { tr } from './locale'
+import { tr, useLocale } from './locale'
 import { SkinControls, skinOptions, applySkin } from './Skin'
 import { useState } from 'react'
 import { Moon, Sun, Check } from 'lucide-react'
@@ -7,14 +7,10 @@ import { getState, writeState } from './recovery'
 import { families } from './palettes'
 const darkTheme = families[0].dark
 const themes = families.flatMap((f) => [f.dark, f.light])
-const scales = [
-  ['compact', '紧凑'],
-  ['standard', '标准'],
-  ['comfortable', '舒适'],
-]
+const scales = ['compact', 'standard', 'comfortable']
 function appearance() {
   const theme = themes.find((t) => t.id === getState('misaka:theme')) || darkTheme
-  const density = scales.find(([key]) => key === getState('misaka:density'))?.[0] || 'standard'
+  const density = scales.find((key) => key === getState('misaka:density')) || 'standard'
   return { theme, density }
 }
 export function applyAppearance({ theme, density } = appearance()) {
@@ -30,6 +26,7 @@ export function applyAppearance({ theme, density } = appearance()) {
   applySkin()
 }
 export function Appearance({ close }: { close: () => void }) {
+  useLocale()
   const [{ theme, density }, set] = useState(appearance)
   const family = families.find((f) => f.dark === theme || f.light === theme)!
   function change(next = theme, size = density) {
@@ -78,9 +75,9 @@ export function Appearance({ close }: { close: () => void }) {
       <div className="preference">
         {tr('文字大小')}
         <div className="switch">
-          {scales.map(([key, name]) => (
+          {scales.map((key) => (
             <button key={key} aria-pressed={density === key} onClick={() => change(theme, key)}>
-              {name}
+              {tr(key === 'compact' ? '紧凑' : key === 'standard' ? '标准' : '舒适')}
             </button>
           ))}
         </div>

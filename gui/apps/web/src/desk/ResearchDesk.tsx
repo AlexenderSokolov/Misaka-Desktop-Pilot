@@ -21,6 +21,13 @@ export type DeskLaunch = {
   question?: string
   sourceId?: string
   runId?: string
+  readingLimit?: number
+  readingModel?: string
+  readingId?: string
+  readingNodeId?: string
+  readingFocus?: string
+  readingLenses?: string[]
+  readingUsing?: string[]
 }
 type Props = {
   w: string
@@ -225,7 +232,7 @@ export function ResearchDesk({
   function restorePlan(position: Position) {
     if (!position.planId || !docs.some((d) => d.id === position.sourceId)) return
     if (position.editId && !desk.runs.some((r) => r.id === position.editId && r.status === 'planned')) {
-      notice('原计划已处理，不能再替换。可以从最新记录重新拟定。', true)
+      notice(tr('原计划已处理，不能再替换。可以从最新记录重新拟定。'), true)
       return
     }
     newPlan(position.planId)
@@ -331,7 +338,7 @@ export function ResearchDesk({
             (k) => k.startsWith('plan:') && k.endsWith(':position') && copies.rows[k].value,
           ) && (
             <details className="working-plans">
-              <summary>本机计划草稿</summary>
+              <summary>{tr('本机计划草稿')}</summary>
               {Object.keys(copies.rows)
                 .filter((k) => k.startsWith('plan:') && k.endsWith(':position'))
                 .map((k) => {
@@ -342,7 +349,7 @@ export function ResearchDesk({
                       {docs.find((d) => d.id === saved.sourceId)?.name} ·{' '}
                       {(
                         copies.get<{ question: string }>('plan:' + saved.planId + ':fields', { question: '' })
-                          .question || '尚未填写问题'
+                          .question || tr('尚未填写问题')
                       ).slice(0, 48)}
                     </button>
                   )
@@ -369,7 +376,8 @@ export function ResearchDesk({
                 <select aria-label={tr('切换研究')} value={run.id} onChange={(e) => openRun(e.target.value)}>
                   {desk.runs.map((r, i) => (
                     <option key={r.id} value={r.id}>
-                      {desk.runs.length - i} · {statuses[r.status]} · {r.question} · {pageList(allowed(r))}
+                      {desk.runs.length - i} · {tr(statuses[r.status])} · {r.question} ·{' '}
+                      {pageList(allowed(r))}
                     </option>
                   ))}
                 </select>
@@ -381,7 +389,7 @@ export function ResearchDesk({
                 key={run.id}
                 run={run}
                 initialVersion={runVersion}
-                name={docs.find((d) => d.id === run.sourceId)?.name ?? '材料暂不可用'}
+                name={docs.find((d) => d.id === run.sourceId)?.name ?? tr('材料暂不可用')}
                 actions={actions}
                 notice={notice}
                 warnRemaining={setup.preferences?.warnRemaining}
@@ -395,7 +403,7 @@ export function ResearchDesk({
                   choose(note.sourceId, note.page)
                   focus(note.id)
                   setTab('read')
-                  notice('已带回共读，原私注保持不变。')
+                  notice(tr('已带回共读，原私注保持不变。'))
                 }}
               />
             </>
@@ -405,7 +413,7 @@ export function ResearchDesk({
               <h2>{tr('从一页原文开始')}</h2>
               <p>{tr('《安平县赈务摘录》里，“十有其九”说的是哪些人？')}</p>
               <p className="desk-caption">
-                用六页虚构县志体验批注、核对与改稿。固定演示在本机运行，无需连接模型。
+                {tr('用六页虚构县志体验批注、核对与改稿。固定演示在本机运行，无需连接模型。')}
               </p>
               <div className="desk-line">
                 <button className="primary" disabled={actions.busy} onClick={() => example()}>
@@ -430,7 +438,7 @@ export function ResearchDesk({
                     <option key={d.id} value={d.id}>
                       {d.name} · {d.pages} {tr('页')}
                       {docs.some((other) => other.name === d.name && other.id !== d.id) &&
-                        ' · 编号 ' + d.id.slice(-7)}
+                        ' · ' + tr('编号 {id}').replace('{id}', d.id.slice(-7))}
                     </option>
                   ))}
                 </select>
@@ -444,29 +452,37 @@ export function ResearchDesk({
                   {tr('导入材料')}
                 </button>
                 <button className="text-btn" disabled={actions.busy} onClick={() => changePolicy(doc.id)}>
-                  {localOnly ? '仅本机阅读 · 更改' : '设为仅本机阅读'}
+                  {localOnly ? tr('仅本机阅读 · 更改') : tr('设为仅本机阅读')}
                 </button>
               </div>
               {policy === doc.id && (
                 <div className="desk-caution">
                   {localOnly ? (
-                    <p>解除后可重新选择这份材料交给模型。已撤回的研究和已清除的内容无法恢复。</p>
+                    <p>{tr('解除后可重新选择这份材料交给模型。已撤回的研究和已清除的内容无法恢复。')}</p>
                   ) : (
                     <>
-                      <p>此材料将不能再加入模型对话和研究。原有对话和已发出的内容无法收回。</p>
+                      <p>{tr('此材料将不能再加入模型对话和研究。原有对话和已发出的内容无法收回。')}</p>
                       {affectedIds.size > 1 && (
-                        <p>从本版派生的 {affectedIds.size - 1} 份校订材料也将限制为本机阅读。</p>
+                        <p>
+                          {tr('从本版派生的 {count} 份校订材料也将限制为本机阅读。').replace(
+                            '{count}',
+                            String(affectedIds.size - 1),
+                          )}
+                        </p>
                       )}
                       {affected.length > 0 && (
                         <>
                           <p>
-                            将撤回使用此材料的全部 {affected.length} 项模型研究，其中已交付 {delivered} 项。
-                            正在进行的研究会停止。
+                            {tr(
+                              '将撤回使用此材料的全部 {count} 项模型研究，其中已交付 {delivered} 项。正在进行的研究会停止。',
+                            )
+                              .replace('{count}', String(affected.length))
+                              .replace('{delivered}', String(delivered))}
                           </p>
                           <p>
-                            交接记录、追问与答复、研究依据和未采用的模型稿将被清除，解除限制后也无法恢复。
+                            {tr('交接记录、追问与答复、研究依据和未采用的模型稿将被清除，解除限制后也无法恢复。')}
                           </p>
-                          <p>手改稿、已采用稿和作者草稿仅保留本机副本。演示研究不受影响。</p>
+                          <p>{tr('手改稿、已采用稿和作者草稿仅保留本机副本。演示研究不受影响。')}</p>
                         </>
                       )}
                     </>
@@ -487,7 +503,7 @@ export function ResearchDesk({
                         }
                       }}
                     >
-                      {localOnly ? '允许重新选择' : '确认仅本机阅读'}
+                      {localOnly ? tr('允许重新选择') : tr('确认仅本机阅读')}
                     </button>
                   </div>
                 </div>
@@ -495,7 +511,9 @@ export function ResearchDesk({
               {sample && (
                 <div className="desk-line desk-mode">
                   <span>
-                    {real ? '六页虚构材料 · 将使用真实模型' : '六页虚构材料 · 固定演示 · 0 次模型调用'}
+                    {real
+                      ? tr('六页虚构材料 · 将使用真实模型')
+                      : tr('六页虚构材料 · 固定演示 · 0 次模型调用')}
                   </span>
                   {active === 'plan' && setup.configured && !localOnly && (
                     <button
@@ -510,7 +528,7 @@ export function ResearchDesk({
                         setReal(!real)
                       }}
                     >
-                      {real ? '改用固定演示' : '改用真实模型'}
+                      {real ? tr('改用固定演示') : tr('改用真实模型')}
                     </button>
                   )}
                 </div>
@@ -518,13 +536,13 @@ export function ResearchDesk({
               {sample && active === 'read' && !notes.length && (
                 <div className="desk-onboard">
                   <div>
-                    <h3>“十有其九”指哪些人？</h3>
+                    <h3>{tr('“十有其九”指哪些人？')}</h3>
                     <p className="desk-caption">
-                      对照第 4 页与附注，在“我的问题”写下疑问。保存私注后，可以只把问题交给研究组。
+                      {tr('对照第 4 页与附注，在“我的问题”写下疑问。保存私注后，可以只把问题交给研究组。')}
                     </p>
                   </div>
                   <button className="secondary" onClick={() => go(page === 5 ? 4 : 5)}>
-                    {page === 5 ? '对照第 4 页' : '试读第 5 页附注'}
+                    {page === 5 ? tr('对照第 4 页') : tr('试读第 5 页附注')}
                   </button>
                 </div>
               )}
@@ -535,12 +553,19 @@ export function ResearchDesk({
                     capabilities.includes('nativeReading')
                       ? {
                           model:
-                            setup.configured && !setup.preferences?.localOnly
+                            launch.readingModel ||
+                            (setup.configured && !setup.preferences?.localOnly
                               ? setup.coordinatorModel || ''
-                              : '',
+                              : ''),
                           question: launch.readAction ? launch.question : undefined,
                           action: launch.readAction,
                           sourceIds: launch.readAction ? launch.sourceIds : undefined,
+                          limit: launch.readingLimit,
+                          readingId: launch.readingId,
+                          nodeId: launch.readingNodeId,
+                          focus: launch.readingFocus,
+                          lenses: launch.readingLenses,
+                          using: launch.readingUsing,
                           plan: fromReading,
                         }
                       : undefined
@@ -567,7 +592,7 @@ export function ResearchDesk({
               </div>
               {active === 'plan' && legacyChoice ? (
                 <div className="desk-caution">
-                  旧服务只接受一份材料。原选择和问题已保留，请确认本次范围。
+                  {tr('旧服务只接受一份材料。原选择和问题已保留，请确认本次范围。')}
                   <button
                     className="secondary"
                     onClick={() => {
@@ -575,12 +600,12 @@ export function ResearchDesk({
                       confirmOne(false)
                     }}
                   >
-                    仅使用当前材料
+                    {tr('仅使用当前材料')}
                   </button>
                 </div>
               ) : active === 'plan' && sample && !real && additional.length ? (
                 <div className="desk-caution">
-                  固定演示仅使用示例。请切换至真实模型或移出对照材料。
+                  {tr('固定演示仅使用示例。请切换至真实模型或移出对照材料。')}
                   <button className="secondary" onClick={() => setAdditional([])}>
                     {tr('仅保留示例')}
                   </button>

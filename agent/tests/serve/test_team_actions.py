@@ -7,13 +7,15 @@ from uuid import uuid4
 
 import pytest
 
-from misaka.serve import desk_model
+from misaka.serve import desk_model, team_actions
+from misaka.serve import desk_store as store
 from tests.serve.test_desk import Desk, browser
 
 
 @pytest.fixture
 def group(tmp_path, monkeypatch):
     seen = []
+    configs = []
 
     async def inspect():
         cfg = {
@@ -25,16 +27,24 @@ def group(tmp_path, monkeypatch):
             "endpoint": "http://localhost:4252",
             "isLocal": True,
         }
+        alternate = {
+            **cfg,
+            "contextWindow": 32768,
+            "maxOutput": 4096,
+            "levels": ["auto", "high"],
+            "fingerprint": "c" * 64,
+        }
         return SimpleNamespace(
             configured=True,
             sisters=["10031", "10032"],
             sisterModels={"10031": "fixture/model", "10032": "fixture/model"},
-            modelCapabilities={"fixture/model": cfg},
+            modelCapabilities={"fixture/model": cfg, "fixture/alternate": alternate},
         )
 
     async def ask(model, prompt, check, config):
         check()
         seen.append(prompt)
+        configs.append((model, config))
         await asyncio.sleep(0.02)
         return "回信" + str(len(seen)), 80, False, None, {}
 
@@ -46,6 +56,7 @@ def group(tmp_path, monkeypatch):
         d.root = root
         d.board = d.path.removesuffix("desk") + "team"
         d.seen = seen
+        d.configs = configs
         yield d
 
 
@@ -72,16 +83,26 @@ def wait(d):
     pytest.fail("team operation did not finish")
 
 
-def deliver(d, member="10031", **options):
+def deliver(d, member="10031", expected_model="fixture/model", **options):
     msg = {"requestId": uuid4().hex, "member": member, **options}
     preview = send(d, "preview", **msg)
-    assert preview["model"] == "fixture/model"
+    assert preview["model"] == expected_model
     old = len(d.seen)
     send(d, "execute", approval=preview["approval"], **msg)
     send(d, "execute", approval=preview["approval"], **msg)
     result = wait(d)
     assert len(d.seen) == old + 1
     return result
+
+
+def test_legacy_team_digest_ignores_new_defaults():
+    cmd = team_actions.Create(
+        action="create", requestId="legacy", member="10031", title="旧任务"
+    )
+    legacy = cmd.model_dump()
+    legacy.pop("model")
+    legacy.pop("generationSettings")
+    assert team_actions._digest(cmd) == store.request_digest(legacy)
 
 
 def test_review_unlocks_native_dependencies_without_automatic_dispatch(group):
@@ -131,3 +152,75 @@ def test_member_messages_have_separate_native_threads_and_explicit_history(group
         d.client.post("/api/v1/workspaces", json={"name": "其他项目"}).json()["id"],
     )
     assert not d.client.get(other.path.removesuffix("desk") + "team").json()["turns"]
+
+
+def test_created_task_keeps_explicit_member_model_and_generation_settings(group):
+    d = group
+    created = send(
+        d,
+        "create",
+        member="10031",
+        title="核对模型",
+        body="只核对指定材料。",
+        model="fixture/alternate",
+        generationSettings={"reasoning": "high", "contextWindow": 8192, "maxOutput": 1200},
+    )
+    task = created["tasks"][0]
+    assert task["model"] == "fixture/alternate"
+    assert not d.seen
+
+    delivered = deliver(d, taskId=task["id"], expected_model="fixture/alternate")
+    assert delivered["tasks"][0]["status"] == "review"
+    model, config = d.configs[-1]
+    assert model == "fixture/alternate"
+    assert config["reasoning"] == "high"
+    assert config["contextWindow"] == 8192
+    assert config["maxOutput"] == 1200
+
+
+def test_team_overrides_are_per_request_and_invalid_controls_fail_before_dispatch(group):
+    d = group
+    saved = d.client.post(
+        "/api/v1/setup/preferences",
+        json={
+            "scope": "project",
+            "workspaceId": d.id,
+            "revision": 0,
+            "values": {"generationSettings": {"contextWindow": 4096, "maxOutput": 900}},
+        },
+    )
+    assert saved.status_code == 200, saved.text
+    deliver(d, text="沿用项目偏好")
+    assert d.configs[-1][0] == "fixture/model"
+    assert d.configs[-1][1]["contextWindow"] == 4096
+    assert d.configs[-1][1]["maxOutput"] == 900
+
+    deliver(
+        d,
+        text="仅本次覆盖",
+        expected_model="fixture/alternate",
+        model="fixture/alternate",
+        generationSettings={"reasoning": "high", "contextWindow": 16384, "maxOutput": 1500},
+    )
+    assert d.configs[-1][0] == "fixture/alternate"
+    assert d.configs[-1][1]["reasoning"] == "high"
+    assert d.configs[-1][1]["maxOutput"] == 1500
+
+    before = len(d.seen)
+    send(
+        d,
+        "preview",
+        409,
+        member="10031",
+        text="不能悄悄换模型",
+        model="fixture/missing",
+    )
+    send(
+        d,
+        "preview",
+        409,
+        member="10031",
+        text="不支持的推理",
+        generationSettings={"reasoning": "high"},
+    )
+    assert len(d.seen) == before

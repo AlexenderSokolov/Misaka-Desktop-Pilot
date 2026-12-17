@@ -1,4 +1,4 @@
-import { tr } from './locale'
+import { tr, useLocale } from './locale'
 import { useRef, useState } from 'react'
 import { api, err, url } from './api'
 import { credentialInDraft } from './recovery'
@@ -8,7 +8,8 @@ type HistorySource = { name: string; kind: 'research' | 'session'; title: string
 type Saved = HistorySource & { id: string }
 type Preview = { record: HistorySource; row: Saved }
 type List = { items: (Omit<Saved, 'messages'> & { count: number })[]; more: boolean }
-const labels = { user: '我', assistant: '助手', report: '研究报告' }
+const roleLabel = (role: Line['role']) =>
+  role === 'user' ? tr('我') : role === 'assistant' ? tr('助手') : tr('研究报告')
 const visible = (value: unknown): value is Record<string, unknown> =>
   !!value &&
   typeof value === 'object' &&
@@ -26,11 +27,11 @@ function branch(rows: unknown[]) {
   const path = []
   let current: Record<string, unknown> | undefined = leaf
   while (current) {
-    if (path.length >= ids.size) throw Error('会话分支记录有误。')
+    if (path.length >= ids.size) throw Error(tr('会话分支记录有误。'))
     path.push(current)
     const parent = current.parentId
     current = ids.get(parent)
-    if (parent != null && !current) throw Error('会话分支不完整。')
+    if (parent != null && !current) throw Error(tr('会话分支不完整。'))
   }
   return path.reverse()
 }
@@ -42,7 +43,8 @@ export function projectHistory(name: string, raw: string): HistorySource {
   const messages: Line[] = []
   if (/\.md$/i.test(name)) {
     const body = safe(raw)
-    if (!body || /<\/?(?:think|thinking|tool_call)\b/i.test(raw)) throw Error('报告含私有标记或疑似密钥。')
+    if (!body || /<\/?(?:think|thinking|tool_call)\b/i.test(raw))
+      throw Error(tr('报告含私有标记或疑似密钥。'))
     kind = 'research'
     title = safe(raw.match(/^#\s+(.+)/m)?.[1]) || name
     messages.push({ role: 'report', text: body })
@@ -90,10 +92,10 @@ export function projectHistory(name: string, raw: string): HistorySource {
       }
     }
   }
-  if (!messages.length || credentialInDraft(name)) throw Error('没有可导入的公开正文。')
+  if (!messages.length || credentialInDraft(name)) throw Error(tr('没有可导入的公开正文。'))
   const record = { name, kind, title: title.slice(0, 240), messages }
   if (new TextEncoder().encode(JSON.stringify(record)).length > 950000)
-    throw Error('可见记录太大，请按会话分开导入。')
+    throw Error(tr('可见记录太大，请按会话分开导入。'))
   return record
 }
 
@@ -102,12 +104,13 @@ function Detail({ row }: { row: Saved }) {
     <div className="prefs-info">
       <strong>{row.title}</strong>
       <p>
-        {row.kind === 'research' ? '研究报告' : '会话'} · {row.name} · 副本 {row.id.slice(0, 10)}
+        {row.kind === 'research' ? tr('研究报告') : tr('会话')} · {row.name} ·{' '}
+        {tr('副本 {id}').replace('{id}', row.id.slice(0, 10))}
       </p>
       <div style={{ maxHeight: 300, overflowY: 'auto', whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
         {row.messages.map((m, i) => (
           <p key={i}>
-            <b>{labels[m.role]}</b>　{m.text}
+            <b>{roleLabel(m.role)}</b>　{m.text}
           </p>
         ))}
       </div>
@@ -116,6 +119,7 @@ function Detail({ row }: { row: Saved }) {
 }
 
 export function HistoryImport({ workspace }: { workspace: string }) {
+  useLocale()
   const base = '/workspaces/' + url(workspace) + '/migration'
   const file = useRef<HTMLInputElement>(null),
     folder = useRef<HTMLInputElement>(null)
@@ -153,15 +157,15 @@ export function HistoryImport({ workspace }: { workspace: string }) {
     )
     let missed = 0
     if (candidates.length > 100 || candidates.reduce((n, f) => n + f.size, 0) > 64 * 1024 * 1024)
-      throw Error('一次最多选择 100 个候选文件，共 64 MiB。请缩小选择范围。')
+      throw Error(tr('一次最多选择 100 个候选文件，共 64 MiB。请缩小选择范围。'))
     for (const source of candidates) {
       let record: HistorySource
       try {
-        if (source.size > 16 * 1024 * 1024) throw Error('单个文件不能超过 16 MiB。')
+        if (source.size > 16 * 1024 * 1024) throw Error(tr('单个文件不能超过 16 MiB。'))
         record = projectHistory(source.name, await source.text())
       } catch (e) {
         if (!directory && candidates.length === 1)
-          throw Error(e instanceof SyntaxError ? '文件格式错误，请检查记录是否完整。' : err(e))
+          throw Error(e instanceof SyntaxError ? tr('文件格式错误，请检查记录是否完整。') : err(e))
         missed++
         continue
       }
@@ -169,24 +173,23 @@ export function HistoryImport({ workspace }: { workspace: string }) {
     }
     set(rows)
     note(
-      '可预览 ' +
-        rows.length +
-        ' 份，跳过 ' +
-        (files.length - candidates.length + missed) +
-        ' 份不支持、含敏感标记或过大的文件。请逐份确认。',
+      tr('可预览 {count} 份，跳过 {skipped} 份不支持、含敏感标记或过大的文件。请逐份确认。')
+        .replace('{count}', String(rows.length))
+        .replace('{skipped}', String(files.length - candidates.length + missed)),
     )
   }
   async function search(start = 0, term = query) {
     show(await act<List>('search', { query: term, offset: start }))
     move(start)
   }
-  if (!workspace) return <p>导入旧会话和报告前，请先打开一个项目。</p>
+  if (!workspace) return <p>{tr('导入旧会话和报告前，请先打开一个项目。')}</p>
   return (
     <details className="model-limits">
-      <summary>导入与查找历史会话、研究报告</summary>
+      <summary>{tr('导入与查找历史会话、研究报告')}</summary>
       <p className="hint">
-        选择 Misaka 会话 JSONL、研究记录 JSON 或交付稿
-        Markdown。目录只识别会话及常见报告文件名。仅保留可见文字，导入后是本项目的只读副本。不会恢复执行权、发送材料或继续计费。请在确认前核对敏感内容。
+        {tr(
+          '选择 Misaka 会话 JSONL、研究记录 JSON 或交付稿 Markdown。目录只识别会话及常见报告文件名。仅保留可见文字，导入后是本项目的只读副本。不会恢复执行权、发送材料或继续计费。请在确认前核对敏感内容。',
+        )}
       </p>
       <fieldset disabled={busy}>
         <input
@@ -195,7 +198,7 @@ export function HistoryImport({ workspace }: { workspace: string }) {
           type="file"
           multiple
           accept=".jsonl,.json,.md"
-          aria-label="选择旧记录文件"
+          aria-label={tr('选择旧记录文件')}
           onChange={(e) => {
             const files = Array.from(e.currentTarget.files || [])
             e.currentTarget.value = ''
@@ -234,7 +237,9 @@ export function HistoryImport({ workspace }: { workspace: string }) {
         {previews.map(({ record, row }, i) => (
           <details key={row.id + ':' + i}>
             <summary>
-              预览 · {row.title} · {row.messages.length} 条
+              {tr('预览 · {title} · {count} 条')
+                .replace('{title}', row.title)
+                .replace('{count}', String(row.messages.length))}
             </summary>
             <Detail row={row} />
             <button
@@ -244,13 +249,13 @@ export function HistoryImport({ workspace }: { workspace: string }) {
                 void run(async () => {
                   const result = await act<{ added: boolean }>('import', { record, digest: row.id })
                   set(previews.filter((p) => p.row.id !== row.id))
-                  note(result.added ? '已导入本机只读副本。' : '已存在同一副本。')
+                  note(result.added ? tr('已导入本机只读副本。') : tr('已存在同一副本。'))
                   type('')
                   await search(0, '')
                 })
               }
             >
-              确认导入此副本
+              {tr('确认导入此副本')}
             </button>
           </details>
         ))}
@@ -260,7 +265,7 @@ export function HistoryImport({ workspace }: { workspace: string }) {
             className="text-btn"
             onClick={() => {
               set([])
-              note('已关闭预览。')
+              note(tr('已关闭预览。'))
             }}
           >
             {tr('关闭预览')}
@@ -288,9 +293,9 @@ export function HistoryImport({ workspace }: { workspace: string }) {
             })
           }
         >
-          查找已导入记录
+          {tr('查找已导入记录')}
         </button>
-        {list?.items.length === 0 && <p>没有匹配的副本。</p>}
+        {list?.items.length === 0 && <p>{tr('没有匹配的副本。')}</p>}
         {list?.items.map((item) => (
           <p key={item.id}>
             <button
@@ -298,7 +303,10 @@ export function HistoryImport({ workspace }: { workspace: string }) {
               className="text-btn"
               onClick={() => void run(async () => open(await act<Saved>('open', { digest: item.id })))}
             >
-              {item.title} · {item.name} · {item.count} 条
+              {tr('{title} · {name} · {count} 条')
+                .replace('{title}', item.title)
+                .replace('{name}', item.name)
+                .replace('{count}', String(item.count))}
             </button>
           </p>
         ))}
@@ -314,7 +322,7 @@ export function HistoryImport({ workspace }: { workspace: string }) {
         )}
         {saved && <Detail row={saved} />}
       </fieldset>
-      <p role="status">{busy ? '正在核对历史记录…' : message}</p>
+      <p role="status">{busy ? tr('正在核对历史记录…') : message}</p>
     </details>
   )
 }

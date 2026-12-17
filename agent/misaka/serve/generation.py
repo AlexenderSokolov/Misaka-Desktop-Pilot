@@ -112,10 +112,30 @@ def measure(payload, config):
 
 
 def usage_info(usage):
-    if not getattr(usage, "totalTokens", None):
+    if usage is None or getattr(usage, "totalTokens", None) is None:
         return {}
-    return {"reportedInput": getattr(usage, "input", None), "reportedOutput": getattr(usage, "output", None),
-            "reportedReasoning": getattr(usage, "reasoning", None), "reportedCacheRead": getattr(usage, "cacheRead", None)}
+    input_tokens = getattr(usage, "input", None)
+    output_tokens = getattr(usage, "output", None)
+    cache_read = getattr(usage, "cacheRead", None)
+    cache_write = getattr(usage, "cacheWrite", None)
+    reasoning = getattr(usage, "reasoning", None)
+    sent_input = (input_tokens + cache_read + cache_write
+                  if all(type(value) is int for value in (input_tokens, cache_read, cache_write)) else None)
+    cost = getattr(usage, "cost", None)
+    cost_total = getattr(cost, "total", None)
+    return {
+        "reportedInput": input_tokens,
+        "reportedOutput": output_tokens,
+        "reportedReasoning": reasoning,
+        "reportedCacheRead": cache_read,
+        "reportedCacheWrite": cache_write,
+        "reportedTotal": getattr(usage, "totalTokens", None),
+        "sentInput": sent_input,
+        "cacheMiss": (input_tokens + cache_write
+                      if all(type(value) is int for value in (input_tokens, cache_write)) else None),
+        "outputIncludesReasoning": True,
+        "estimatedCostUsd": cost_total if type(cost_total) in (int, float) and cost_total > 0 else None,
+    }
 
 
 def summary_target(prefs, caps, main, fingerprint=None):

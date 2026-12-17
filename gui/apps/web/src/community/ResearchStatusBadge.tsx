@@ -1,7 +1,9 @@
 import { Check, Circle, CircleAlert, CircleDot, Pause } from 'lucide-react'
+import { tr, useLocale } from '../locale'
 import { researchStatusLabels, researchStatusTone } from './researchPresentation'
 
 export function ResearchStatusBadge({ status }: { status: string }) {
+  useLocale()
   const tone = researchStatusTone(status)
   const Icon =
     tone === 'success'
@@ -16,7 +18,7 @@ export function ResearchStatusBadge({ status }: { status: string }) {
   return (
     <span className={`research-status research-status--${tone}`} title={status}>
       <Icon size={11} aria-hidden="true" />
-      <span>{researchStatusLabels[status] || status}</span>
+      <span>{tr(researchStatusLabels[status] || status)}</span>
     </span>
   )
 }

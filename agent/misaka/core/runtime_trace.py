@@ -77,6 +77,13 @@ _INTEGER_FIELDS = {"turn", "attempt", "status_code", "count", "retry_number", "f
 _BOOLEAN_FIELDS = {"success", "read_only", "nested", "auxiliary", "budget_leased"}
 _MAPPING_FIELDS = {"raw", "normalized", "usage", "counts"}
 _LIST_FIELDS = {"issues", "present"}
+_ALWAYS_OBSERVED = {
+    "request_payload",
+    "context_retrieval",
+    "context_citations",
+    "context_lcm_result",
+}
+_CITATION = re.compile(r"\[(lcm:\d+:\d+-\d+|\d+:\d+)\]")
 
 def within_trace_dir(path, parent):
     try:
@@ -320,6 +327,11 @@ class SessionTrace:
                                   "turn": self.turn, **fields}, sync=sync)
 
     def observe(self, kind: str, fields: dict) -> None:
+        if kind in _ALWAYS_OBSERVED:
+            if kind != "request_payload" and not fields.get("request_id"):
+                fields = {**fields, "request_id": self.request_id}
+            self.write(kind, **fields)
+            return
         if kind.startswith("context_"):
             if self.scope.diagnostics:
                 self.write(kind, **fields)
@@ -399,6 +411,19 @@ class SessionTrace:
     def receipt(self, message, entry_id: str | None):
         if read_field(message, "role") == "assistant":
             if request_id := read_field(message, "requestId"):
+                if read_field(message, "stopReason") not in {"error", "aborted"}:
+                    content = read_field(message, "content", []) or []
+                    if isinstance(content, str):
+                        text = content
+                    else:
+                        text = "".join(read_field(block, "text", "") for block in content
+                                       if read_field(block, "type") == "text")
+                    citations = set(_CITATION.findall(text))
+                    self.write("context_citations", request_id=request_id, counts={
+                        "citations": len(citations),
+                        "lcm_citations": sum(value.startswith("lcm:") for value in citations),
+                        "page_citations": sum(not value.startswith("lcm:") for value in citations),
+                    })
                 self.write("model_receipt_saved", request_id=request_id, entry_id=entry_id)
         elif read_field(message, "role") == "toolResult":
             call_id = read_field(message, "toolCallId")

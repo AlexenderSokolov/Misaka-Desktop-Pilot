@@ -308,6 +308,14 @@ async def search_library(connection, query):
 
 
 async def duplicates(connection, tool, args):
+    if connection.get("provider") == "obsidian" and tool == "mcp.create_note":
+        from misaka.serve import local_connectors
+
+        root = local_connectors.validate_root(connection["path"])
+        path = local_connectors._relative(root, args.get("path"))
+        if path.exists():
+            return [{"path": args["path"], "exists": True}]
+        return []
     if tool == "zotero.create":
         return await search_library(connection, args.get("doi") or args["title"])
     if args.get("parent"):
@@ -376,6 +384,16 @@ async def write_zotero(connection, args, operation, before):
 
 
 async def reconcile(connection, operation):
+    if connection.get("provider") == "obsidian" and operation["tool"] == "mcp.create_note":
+        from misaka.serve import local_connectors
+
+        return local_connectors.reconcile_create(
+            local_connectors.validate_root(connection["path"]), operation
+        )
+    if connection.get("provider") in {"obsidian", "folder", "generic"}:
+        raise HTTPException(
+            409, "该服务没有可证明内容一致的回查能力，保留未知状态，不会自动重发。"
+        )
     item = await zot.Client(connection["server"]).get("items/" + operation["key"])
     expected = create_item(operation["args"], operation["key"])
     if item.get("key") != expected["key"] or any(
@@ -419,6 +437,19 @@ async def public_search(tool, args):
 
 
 async def invoke(connection, tool, args, operation, *, auth="", before):
+    if connection.get("provider") in {"obsidian", "folder"}:
+        from misaka.serve import local_connectors
+
+        before()
+        root = local_connectors.validate_root(connection["path"])
+        name = tool[4:]
+        if name in {"search_notes", "search_files"}:
+            return local_connectors.search(connection["provider"], root, args)
+        if name in {"read_note", "read_file"}:
+            return local_connectors.read(connection["provider"], root, args)
+        if name == "create_note" and connection["provider"] == "obsidian":
+            return local_connectors.create_note(root, args)
+        raise HTTPException(400, "该本地工具只适用于已选择的账户。")
     if tool.startswith("mcp."):
         return await mcp(
             connection["url"],
